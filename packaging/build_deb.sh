@@ -20,6 +20,7 @@ echo ">>> [2/5] Preparing Debian package staging tree (/usr/local/DNA)..."
 rm -rf "${STAGE_DIR}"
 mkdir -p "${STAGE_DIR}/DEBIAN"
 mkdir -p "${STAGE_DIR}/usr/local/DNA/engine"
+mkdir -p "${STAGE_DIR}/usr/local/DNA/mcp"
 mkdir -p "${STAGE_DIR}/usr/local/DNA/tools"
 mkdir -p "${STAGE_DIR}/usr/local/bin"
 mkdir -p "${STAGE_DIR}/usr/share/applications"
@@ -33,6 +34,10 @@ chmod 755 "${STAGE_DIR}/usr/local/DNA/DNA-linux-desktop"
 find "${ROOT_DIR}/src/engine" -maxdepth 1 -name "*.py" -exec cp -a {} "${STAGE_DIR}/usr/local/DNA/engine/" \;
 chmod 755 "${STAGE_DIR}/usr/local/DNA/engine/dna_cli.py"
 
+# Copy MCP stdio server & installer helper
+find "${ROOT_DIR}/src/mcp" -maxdepth 1 -name "*.py" -exec cp -a {} "${STAGE_DIR}/usr/local/DNA/mcp/" \;
+chmod 755 "${STAGE_DIR}/usr/local/DNA/mcp/"*.py
+
 # Copy x86_64 native Android image toolchain
 cp -a "${ROOT_DIR}/src/tools/." "${STAGE_DIR}/usr/local/DNA/tools/"
 chmod 755 "${STAGE_DIR}/usr/local/DNA/tools/"*
@@ -41,7 +46,7 @@ chmod 755 "${STAGE_DIR}/usr/local/DNA/tools/"*
 cp -a "${SRC_APP}/Assets/dna-logo.svg" "${STAGE_DIR}/usr/local/DNA/dna-logo.svg"
 cp -a "${SRC_APP}/Assets/dna-logo.svg" "${STAGE_DIR}/usr/share/pixmaps/dna-linux-desktop.svg"
 
-echo ">>> [3/5] Writing launcher /usr/local/bin/DNA & desktop entry..."
+echo ">>> [3/5] Writing launcher /usr/local/bin/DNA, /usr/local/bin/dna-mcp & desktop entry..."
 cat > "${STAGE_DIR}/usr/local/bin/DNA" << 'EOF'
 #!/usr/bin/env bash
 export DNA_TOOLS_DIR="/usr/local/DNA/tools"
@@ -49,6 +54,15 @@ export PATH="/usr/local/DNA/tools:$PATH"
 exec /usr/local/DNA/DNA-linux-desktop "$@"
 EOF
 chmod 755 "${STAGE_DIR}/usr/local/bin/DNA"
+
+cat > "${STAGE_DIR}/usr/local/bin/dna-mcp" << 'EOF'
+#!/usr/bin/env bash
+export DNA_ENGINE="/usr/local/DNA/engine/dna_cli.py"
+export DNA_TOOLS_DIR="/usr/local/DNA/tools"
+export PATH="/usr/local/DNA/tools:$PATH"
+exec python3 -u /usr/local/DNA/mcp/dna_mcp_server.py "$@"
+EOF
+chmod 755 "${STAGE_DIR}/usr/local/bin/dna-mcp"
 
 cat > "${STAGE_DIR}/usr/share/applications/dna-linux-desktop.desktop" << 'EOF'
 [Desktop Entry]
@@ -85,7 +99,7 @@ EOF
 cat > "${STAGE_DIR}/DEBIAN/postinst" << 'EOF'
 #!/usr/bin/env bash
 set -e
-chmod 755 /usr/local/bin/DNA /usr/local/DNA/DNA-linux-desktop /usr/local/DNA/engine/dna_cli.py
+chmod 755 /usr/local/bin/DNA /usr/local/bin/dna-mcp /usr/local/DNA/DNA-linux-desktop /usr/local/DNA/engine/dna_cli.py /usr/local/DNA/mcp/*.py
 chmod 755 /usr/local/DNA/tools/*
 if command -v update-desktop-database >/dev/null 2>&1; then
   update-desktop-database /usr/share/applications >/dev/null 2>&1 || true

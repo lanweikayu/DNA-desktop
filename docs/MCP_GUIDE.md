@@ -1,0 +1,84 @@
+# DNA-linux-desktop MCP Server 使用文档
+
+**DNA-linux-desktop** 内置零外部依赖的 **Model Context Protocol (MCP)** `stdio` 服务（JSON-RPC 2.0），供 **CC Switch**、Codex、Claude Code、Antigravity、OpenCode、Gemini CLI 等 AI 编程代理直接调用 ROM 工程管理、解包、打包、格式转换、沙箱文件/配置编辑、压缩包检查与插件执行能力。
+
+---
+
+## 1. 安装与启动命令
+
+安装 `DNA-linux-desktop-install.deb` 后会自动部署：
+- MCP 服务主程序：`/usr/local/DNA/mcp/dna_mcp_server.py`
+- 全局 `stdio` 启动器：`/usr/local/bin/dna-mcp`
+- CC Switch 一键安装脚本：`/usr/local/DNA/mcp/install_to_ccswitch.py`
+
+### 通用 MCP 客户端配置 (`stdio`)
+```json
+{
+  "mcpServers": {
+    "dna-linux-desktop": {
+      "type": "stdio",
+      "command": "/usr/local/bin/dna-mcp",
+      "args": []
+    }
+  }
+}
+```
+
+### 一键注册到 CC Switch
+```bash
+python3 /usr/local/DNA/mcp/install_to_ccswitch.py --apps codex,agy,opencode,dsh
+```
+脚本会自动先备份 `~/.cc-switch/cc-switch.db` 至 `~/.cc-switch/backups/`，注册 `dna-linux-desktop` 并校验数据库完整性；打开/刷新 CC Switch 的 MCP 管理页面即可自由切换各客户端开关。
+
+---
+
+## 2. 提供的 MCP 工具一览（26 个）
+
+### 工程与设置
+| 工具名 | 功能说明 |
+|---|---|
+| `dna_list_projects` | 列出 `~/DNA` 下全部 `DNA_*` 工程及 `input`/`decomp`/`out` 文件数量 |
+| `dna_create_project` | 新建 `~/DNA/DNA_<名称>` 工程（防重名，自动创建 `input`/`decomp/config`/`out`） |
+| `dna_delete_project` | 删除指定工程（强制要求 `confirm=true` 且严格限定于 `~/DNA/DNA_*`） |
+| `dna_scan_project` | 扫描工程候选文件（`dir`/`img`/`logical_in`/`logical_out`/`simg_in`/`simg_out`/`super`/`br`/`dat`/`zst_img`/`out_zst_img`/`split_sparse`） |
+| `dna_get_settings` | 读取 `~/.DNA/settings.json` 配置 |
+| `dna_update_settings` | 更新配置（含 `Ext4SparePercent` 1%–10%、压缩默认参数、Super 默认参数、`CreateTextBackup` 等） |
+
+### 镜像检测与分解
+| 工具名 | 功能说明 |
+|---|---|
+| `dna_get_image_type` | 检测镜像魔数类型（`ext`/`erofs`/`f2fs`/`super`/`sparse/*`/`kernel`/`vbmeta`） |
+| `dna_list_payload` | 列出本地 `payload.bin`/OTA `.zip` 或云端 HTTP Range 链接内的分区 |
+| `dna_extract_payload` | 提取本地/云端 `payload.bin` 分区至 `input/`（可选自动分解） |
+| `dna_list_super` | 列出 raw/sparse `super.img` 分区与槽位类型（`VAB`/`AB`/`A-only`，忽略 0B 空槽） |
+| `dna_extract_super` | 提取 `super.img` 逻辑分区至 `input/`（自动去 `_a`/`_b` 或保留双槽） |
+| `dna_extract_image` | 分解 `.img`/`.new.dat.br`/`.new.dat`/`super.img`/`boot.img` 至 `decomp/` 并释放权限配置 |
+
+### 镜像合成与格式转换
+| 工具名 | 功能说明 |
+|---|---|
+| `dna_repack` | 打包 `decomp/` 分区为 `img`/`dat`/`br`（`ext4`/`erofs`/`f2fs`/Kernel，默认沿用设置中的 `Ext4SparePercent`） |
+| `dna_make_super` | 从 `input/` 或 `out/` 合并逻辑分区镜像为 `out/super.img`（`VAB`/`AB`/`A`） |
+| `dna_convert_img_simg` | `img-simg` raw ↔ sparse 无损互转（支持 `input`/`out`，原地安全替换） |
+| `dna_convert_img_dat_br` | 逻辑分区镜像转为 `.new.dat` / `.new.dat.br`（支持 `input`/`out`） |
+| `dna_convert_zst_img` | `.img` ↔ `.img.zst` 互转（支持 `input`/`out`） |
+| `dna_merge_sparse` | 合并 `input/` 中的 Sparse 分段文件为 `out/<前缀>.img` |
+
+### 沙箱文件管理、压缩包与插件
+| 工具名 | 功能说明 |
+|---|---|
+| `dna_file_list` | 列出或递归通配符搜索 `~/DNA` 沙箱内的文件与目录 |
+| `dna_file_read_text` | 读取 `~/DNA` 内文本/配置文件（支持 `start_line`/`end_line` 行号切片与二进制防误读拦截） |
+| `dna_file_write_text` | 原子写入 `~/DNA` 内完整文本文件（拒绝覆盖软链接，默认遵循 `CreateTextBackup` 自动生成 `.bak`） |
+| `dna_file_edit_text` | 对 `~/DNA` 内文本文件执行精确查找替换（原子写回 + `.bak` 备份，适合修改 `.prop`/`.xml`/`.rc`） |
+| `dna_file_manage` | `~/DNA` 沙箱内文件操作：`mkdir` / `rename` / `copy` / `move` / `symlink` / `delete`（含同名冲突策略与 `confirm=true` 删除保护） |
+| `dna_archive_inspect` | 检查、读取或安全提取 `~/DNA` 内任意 ZIP/APK/JAR/APEX/TAR 压缩包（防 ZIP/TAR-Slip 与恶意软链接） |
+| `dna_list_plugins` | 列出 `~/.DNA/plugins/` 已安装插件 |
+| `dna_run_plugin` | 在指定工程上下文中执行插件并注入参数环境变量 |
+
+---
+
+## 3. MCP 资源（Resources）
+- `dna://settings` — 当前 `~/.DNA/settings.json`
+- `dna://projects` — 当前 `~/DNA` 工程列表
+- `dna://plugins` — 当前 `~/.DNA/plugins` 已安装插件列表

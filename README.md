@@ -39,7 +39,7 @@
 ### 4. 界面、日志终端与插件系统
 - **布局与视觉**：启动页/设置页 `1:4` 二段式、二级活页 `1:1:1:2` 四段式；无系统宽白边自适应自定义标题栏、矢量图标、页面与弹窗过渡动画；支持深色 / 浅色 / 跟随系统主题及中文 / English 切换。
 - **常驻日志终端**：左侧常驻不随页面切换消失，所有底层命令 stdout/stderr 实时无缓冲流式输出（严禁 `> /dev/null`）；采用无锁队列 + 虚拟化列表防止大日志卡顿，按深/浅主题自动适配语义着色（成功绿、失败红、警告橙、命令蓝）并支持自动滚动与任务中止。
-- **插件扩展**：支持原生 `plugin.json` 及兼容 `DNA-Android` 的 `index.xml` 插件，存放于 `~/.DNA/plugins/`。
+- **插件扩展与 MCP 服务**：支持原生 `plugin.json` 及兼容 `DNA-Android` 的 `index.xml` 插件（存放于 `~/.DNA/plugins/`）；内置零依赖 MCP `stdio` 服务 `/usr/local/bin/dna-mcp`（提供 26 个 ROM 工具与 3 个资源），支持一键注册到 CC Switch 供 AI 代理调用。
 
 ---
 
@@ -107,3 +107,4 @@ dotnet run --project tests/DnaServiceTests/DnaServiceTests.csproj
 
 - 开发架构与逆向分析文档：[docs/DEVELOPMENT.md](docs/DEVELOPMENT.md)
 - 插件配置与开发指南：[docs/PLUGIN_GUIDE.md](docs/PLUGIN_GUIDE.md)
+- MCP 服务与 CC Switch 接入指南：[docs/MCP_GUIDE.md](docs/MCP_GUIDE.md)
