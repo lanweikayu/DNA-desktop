@@ -58,6 +58,8 @@ public class LocalizationService : INotifyPropertyChanged
         ["DefaultZstdLevelLabel"] = ("ZSTD 压缩等级", "ZSTD Level"),
         ["DefaultSuperGroupLabel"] = ("动态分区簇名", "Super Group Name"),
         ["DefaultSuperSizeLabel"] = ("Super 大小 (GB)", "Super Size (GB)"),
+        ["EditorSection"] = ("编辑器", "Editor"),
+        ["CreateTextBackupLabel"] = ("保存文本时生成 .bak 备份", "Create .bak backup on save"),
         ["PathsSection"] = ("目录", "Directories"),
         ["ProjectsRootLabel"] = ("工程目录", "Projects Root"),
         ["ConfigDirLabel"] = ("配置目录", "Config Directory"),
@@ -111,6 +113,7 @@ public class LocalizationService : INotifyPropertyChanged
         ["BrLevel"] = ("BR 压缩等级", "Brotli Level"),
         ["ZstdLevel"] = ("ZSTD 压缩等级", "ZSTD Level"),
         ["SuperType"] = ("分区类型", "Partition Type"),
+        ["SuperSourceDir"] = ("合并路径", "Source Folder"),
         ["SuperSizeGb"] = ("总大小 (GB)", "Total Size (GB)"),
         ["SuperGroup"] = ("动态分区簇名", "Group Name"),
         ["ConvertTarget"] = ("转换类型", "Target"),
@@ -148,6 +151,11 @@ public class LocalizationService : INotifyPropertyChanged
         ["FmSymlinkLinkName"] = ("链接名", "Link Name"),
         ["FmSymlinkTarget"] = ("目标路径", "Target Path"),
         ["FmNewFolderPrompt"] = ("目录名称", "Folder Name"),
+        ["FmConflictTitle"] = ("存在同名文件", "File Already Exists"),
+        ["FmConflictOverwrite"] = ("替换", "Replace"),
+        ["FmConflictKeepBoth"] = ("保留两个", "Keep Both"),
+        ["FmConflictSkip"] = ("跳过", "Skip"),
+        ["FmConflictApplyAll"] = ("后续同名冲突应用相同操作", "Apply to all remaining conflicts"),
     };
 
     public string this[string key]

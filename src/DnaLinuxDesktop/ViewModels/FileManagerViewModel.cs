@@ -20,6 +20,11 @@ public partial class FileManagerViewModel : ObservableObject
     private bool _suppressMasterCheckbox;
     private CancellationTokenSource? _searchCts;
     private string _renameTargetPath = string.Empty;
+    private readonly Queue<string> _pendingPasteQueue = new();
+    private bool _pendingPasteIsCut;
+    private string _pendingPasteTargetDir = string.Empty;
+    private FileConflictAction? _pasteApplyToAllAction;
+    private string? _currentConflictSourcePath;
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(RelativeBreadcrumb))]
@@ -68,6 +73,10 @@ public partial class FileManagerViewModel : ObservableObject
 
     [ObservableProperty] private bool _isDeleteConfirmOpen;
     [ObservableProperty] private string _deleteConfirmText = string.Empty;
+
+    [ObservableProperty] private bool _isConflictDialogOpen;
+    [ObservableProperty] private string _conflictMessage = string.Empty;
+    [ObservableProperty] private bool _conflictApplyToAll;
 
     public bool CanGoUp => !Path.GetFullPath(CurrentPath).TrimEnd('/')
         .Equals(FileManagerService.Instance.RootDir.TrimEnd('/'), StringComparison.Ordinal);
@@ -412,28 +421,116 @@ public partial class FileManagerViewModel : ObservableObject
     private void PasteClipboard()
     {
         if (_clipboardPaths.Count == 0) return;
+        StatusMessage = string.Empty;
+
+        _pendingPasteQueue.Clear();
+        foreach (var p in _clipboardPaths)
+            _pendingPasteQueue.Enqueue(p);
+        _pendingPasteIsCut = _clipboardIsCut;
+        _pendingPasteTargetDir = CurrentPath;
+        _pasteApplyToAllAction = null;
+        _currentConflictSourcePath = null;
+        ConflictApplyToAll = false;
+
+        ProcessNextPendingPaste();
+    }
+
+    private void ProcessNextPendingPaste()
+    {
         try
         {
-            if (_clipboardIsCut)
+            while (_pendingPasteQueue.Count > 0)
             {
-                FileManagerService.Instance.MoveEntries(_clipboardPaths, CurrentPath);
-                _clipboardPaths.Clear();
-                HasClipboard = false;
-                ClipboardBanner = string.Empty;
+                var src = _pendingPasteQueue.Peek();
+                if (FileManagerService.Instance.HasPasteConflict(src, _pendingPasteTargetDir, _pendingPasteIsCut))
+                {
+                    if (_pasteApplyToAllAction.HasValue)
+                    {
+                        _pendingPasteQueue.Dequeue();
+                        ExecuteSinglePaste(src, _pasteApplyToAllAction.Value);
+                        continue;
+                    }
+
+                    _currentConflictSourcePath = _pendingPasteQueue.Dequeue();
+                    var itemName = Path.GetFileName(_currentConflictSourcePath);
+                    var actionWord = _pendingPasteIsCut ? "移动" : "复制";
+                    ConflictMessage = $"目标目录中已存在同名项「{itemName}」，{actionWord}时要如何处理？";
+                    ConflictApplyToAll = false;
+                    IsConflictDialogOpen = true;
+                    return;
+                }
+
+                _pendingPasteQueue.Dequeue();
+                ExecuteSinglePaste(src, FileConflictAction.Overwrite);
             }
-            else
-            {
-                FileManagerService.Instance.CopyEntries(_clipboardPaths, CurrentPath);
-            }
-            Refresh();
-            FileSystemChanged?.Invoke();
+
+            FinishPendingPaste(completed: true);
         }
         catch (Exception ex)
         {
             StatusMessage = ex.Message;
             TerminalLogService.Instance.Error($"粘贴失败: {ex.Message}");
+            FinishPendingPaste(completed: false);
         }
     }
+
+    private void ExecuteSinglePaste(string src, FileConflictAction action)
+    {
+        if (_pendingPasteIsCut)
+            FileManagerService.Instance.MoveSingleEntry(src, _pendingPasteTargetDir, action);
+        else
+            FileManagerService.Instance.CopySingleEntry(src, _pendingPasteTargetDir, action);
+    }
+
+    private void FinishPendingPaste(bool completed)
+    {
+        IsConflictDialogOpen = false;
+        _currentConflictSourcePath = null;
+        _pendingPasteQueue.Clear();
+        _pasteApplyToAllAction = null;
+        if (completed && _pendingPasteIsCut)
+        {
+            _clipboardPaths.Clear();
+            HasClipboard = false;
+            ClipboardBanner = string.Empty;
+        }
+        Refresh();
+        FileSystemChanged?.Invoke();
+    }
+
+    private void ResolveConflict(FileConflictAction action)
+    {
+        IsConflictDialogOpen = false;
+        if (ConflictApplyToAll)
+            _pasteApplyToAllAction = action;
+
+        var src = _currentConflictSourcePath;
+        _currentConflictSourcePath = null;
+        try
+        {
+            if (!string.IsNullOrEmpty(src))
+                ExecuteSinglePaste(src, action);
+            ProcessNextPendingPaste();
+        }
+        catch (Exception ex)
+        {
+            StatusMessage = ex.Message;
+            TerminalLogService.Instance.Error($"粘贴失败: {ex.Message}");
+            FinishPendingPaste(completed: false);
+        }
+    }
+
+    [RelayCommand]
+    private void ResolveConflictOverwrite() => ResolveConflict(FileConflictAction.Overwrite);
+
+    [RelayCommand]
+    private void ResolveConflictKeepBoth() => ResolveConflict(FileConflictAction.KeepBoth);
+
+    [RelayCommand]
+    private void ResolveConflictSkip() => ResolveConflict(FileConflictAction.Skip);
+
+    [RelayCommand]
+    private void CancelPendingPaste() => FinishPendingPaste(completed: false);
 
     [RelayCommand]
     private void ClearClipboard()

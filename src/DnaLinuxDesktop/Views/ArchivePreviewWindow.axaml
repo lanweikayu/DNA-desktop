@@ -10,7 +10,7 @@
         MinWidth="680"
         MinHeight="460"
         SystemDecorations="None"
-        WindowStartupLocation="CenterOwner"
+        WindowStartupLocation="Manual"
         Background="{DynamicResource AppBackgroundBrush}">
 
   <Border x:Name="WindowFrameBorder"

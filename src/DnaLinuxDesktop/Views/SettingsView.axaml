@@ -106,7 +106,20 @@
           </StackPanel>
         </Border>
 
-        <!-- Section 3: Paths -->
+        <!-- Section 3: Editor -->
+        <Border Background="{DynamicResource CardBackgroundBrush}"
+                BorderBrush="{DynamicResource CardBorderBrush}"
+                BorderThickness="1" CornerRadius="10" Padding="20">
+          <StackPanel Spacing="12">
+            <TextBlock Text="{Binding L[EditorSection]}" FontSize="16" FontWeight="SemiBold" />
+            <Grid ColumnDefinitions="220,*">
+              <TextBlock Text="{Binding L[CreateTextBackupLabel]}" VerticalAlignment="Center" />
+              <ToggleSwitch Grid.Column="1" IsChecked="{Binding CreateTextBackup}" OnContent="" OffContent="" />
+            </Grid>
+          </StackPanel>
+        </Border>
+
+        <!-- Section 4: Paths -->
         <Border Background="{DynamicResource CardBackgroundBrush}"
                 BorderBrush="{DynamicResource CardBorderBrush}"
                 BorderThickness="1" CornerRadius="10" Padding="20">

@@ -170,11 +170,22 @@ public partial class WorkspaceViewModel : ObservableObject
     [ObservableProperty] private int _repackBrLevel = 3;
 
     // ===== Repack Super =====
+    public string[] SuperSourceDirOptions { get; } = { "input", "out" };
+    [ObservableProperty] private string _superSourceDir = "input";
     public string[] SuperTypeOptions { get; } = { "virtual_ab", "ab", "a_only" };
     [ObservableProperty] private int _superTypeIndex; // 0=VAB, 1=AB, 2=A
     [ObservableProperty] private int _superFormatIndex = 1; // 0=raw, 1=sparse
     [ObservableProperty] private string _superSizeGbText = "8.5";
     [ObservableProperty] private string _superGroupName = "qti_dynamic_partitions";
+
+    partial void OnSuperSourceDirChanged(string value)
+    {
+        if (SelectedAction == WorkspaceActionKind.RepackSuper)
+        {
+            TargetItems.Clear();
+            _ = RefreshActiveActionListCoreAsync(WorkspaceActionKind.RepackSuper);
+        }
+    }
 
     // ===== Convert img-dat-br =====
     [ObservableProperty]
@@ -277,10 +288,12 @@ public partial class WorkspaceViewModel : ObservableObject
                     await LoadScanAsync("dat", expectedAction, ct);
                     break;
                 case WorkspaceActionKind.ExtractImg:
-                case WorkspaceActionKind.RepackSuper:
                 case WorkspaceActionKind.ConvertImgSimg:
                 case WorkspaceActionKind.ConvertImgDatBr:
                     await LoadScanAsync("img", expectedAction, ct);
+                    break;
+                case WorkspaceActionKind.RepackSuper:
+                    await LoadScanAsync(SuperSourceDir == "out" ? "out_img" : "img", expectedAction, ct);
                     break;
                 case WorkspaceActionKind.ExtractSuper:
                     var sfiles = await DnaEngineService.Instance.ScanProjectAsync(ProjectPath, "super");
@@ -324,7 +337,12 @@ public partial class WorkspaceViewModel : ObservableObject
         foreach (var it in items)
             TargetItems.Add(it);
         if (TargetItems.Count == 0)
-            ActionNotice = kind == "dir" ? "decomp 目录暂无分区" : "input 目录暂无文件";
+            ActionNotice = kind switch
+            {
+                "dir" => "decomp 目录暂无分区",
+                "out_img" => "out 目录暂无可用镜像",
+                _ => "input 目录暂无文件"
+            };
     }
 
     [RelayCommand]
@@ -584,7 +602,8 @@ public partial class WorkspaceViewModel : ObservableObject
             "--type", typeCode,
             "--format", SuperFormatIndex == 1 ? "1" : "0",
             "--super-size", sizeGb.ToString(CultureInfo.InvariantCulture),
-            "--super-group", string.IsNullOrWhiteSpace(SuperGroupName) ? "qti_dynamic_partitions" : SuperGroupName.Trim()
+            "--super-group", string.IsNullOrWhiteSpace(SuperGroupName) ? "qti_dynamic_partitions" : SuperGroupName.Trim(),
+            "--source-dir", SuperSourceDir == "out" ? "out" : "input"
         };
         await DnaEngineService.Instance.RunStreamingAsync(args, $"合成 super.img ({typeCode})");
     }

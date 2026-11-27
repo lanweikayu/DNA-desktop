@@ -284,51 +284,61 @@ def extract_img_file(img_path: str, project_dir: str, delete_src: bool = False) 
         os.remove(img_path)
 
 
-def command_extract(files: List[str], project_dir: str, delete_src: bool = False) -> None:
-    """Exact DNA-Android command_extract: reads from DNA_xx/input, unpacks into DNA_xx/decomp."""
+def command_extract(files: List[str], project_dir: str, delete_src: bool = False) -> Tuple[List[str], List[Tuple[str, str]]]:
+    """Exact DNA-Android command_extract: reads from DNA_xx/input, unpacks into DNA_xx/decomp.
+    Fault-tolerant for multi-file batches: skips failed files and continues remaining ones.
+    """
     input_dir, _decomp_dir, _out_dir, _cfg_dir = get_project_dirs(project_dir)
+    succeeded: List[str] = []
+    failed: List[Tuple[str, str]] = []
     for raw_name in files:
         fname = raw_name.strip()
         if not fname:
             continue
-        full_path = fname if os.path.isabs(fname) else os.path.join(input_dir, fname)
+        try:
+            full_path = fname if os.path.isabs(fname) else os.path.join(input_dir, fname)
 
-        if full_path.endswith(".br"):
-            print(f"> 开始分解 BR: {os.path.basename(full_path)}", flush=True)
-            run_cmd([resolve_tool("brotli"), "-df", full_path])
-            dat_path = full_path.rsplit(".", 1)[0]
-            if not os.path.isfile(dat_path):
-                raise RuntimeError(f"Brotli 解压失败，未生成 {dat_path}")
-            if delete_src and os.path.isfile(full_path):
-                os.remove(full_path)
-            full_path = dat_path
+            if full_path.endswith(".br"):
+                print(f"> 开始分解 BR: {os.path.basename(full_path)}", flush=True)
+                run_cmd([resolve_tool("brotli"), "-df", full_path])
+                dat_path = full_path.rsplit(".", 1)[0]
+                if not os.path.isfile(dat_path):
+                    raise RuntimeError(f"Brotli 解压失败，未生成 {dat_path}")
+                if delete_src and os.path.isfile(full_path):
+                    os.remove(full_path)
+                full_path = dat_path
 
-        if full_path.endswith(".dat"):
-            if os.path.isfile(full_path + ".1"):
-                print(f"> 检测到分段 DAT，正在合并: {os.path.basename(full_path)}", flush=True)
-                with open(full_path, "ab") as dst:
-                    for idx in range(1, 100):
-                        seg = f"{full_path}.{idx}"
-                        if not os.path.isfile(seg):
-                            break
-                        with open(seg, "rb") as src_seg:
-                            shutil.copyfileobj(src_seg, dst)
-                        os.remove(seg)
+            if full_path.endswith(".dat"):
+                if os.path.isfile(full_path + ".1"):
+                    print(f"> 检测到分段 DAT，正在合并: {os.path.basename(full_path)}", flush=True)
+                    with open(full_path, "ab") as dst:
+                        for idx in range(1, 100):
+                            seg = f"{full_path}.{idx}"
+                            if not os.path.isfile(seg):
+                                break
+                            with open(seg, "rb") as src_seg:
+                                shutil.copyfileobj(src_seg, dst)
+                            os.remove(seg)
 
-            base_prefix = full_path.rsplit(".", 2)[0]
-            transfer_list = base_prefix + ".transfer.list"
-            if not os.path.isfile(transfer_list):
-                raise FileNotFoundError(f"{os.path.basename(transfer_list)} 丢失，无法完成 DAT 分解")
-            out_img = base_prefix + ".img"
-            print(f"> 开始分解 DAT: {os.path.basename(full_path)} -> {os.path.basename(out_img)}", flush=True)
-            sdat_mod.sdat2img(transfer_list, full_path, out_img)
-            if delete_src:
-                for rem in (full_path, transfer_list, base_prefix + ".patch.dat"):
-                    if os.path.isfile(rem):
-                        os.remove(rem)
-            full_path = out_img
+                base_prefix = full_path.rsplit(".", 2)[0]
+                transfer_list = base_prefix + ".transfer.list"
+                if not os.path.isfile(transfer_list):
+                    raise FileNotFoundError(f"{os.path.basename(transfer_list)} 丢失，无法完成 DAT 分解")
+                out_img = base_prefix + ".img"
+                print(f"> 开始分解 DAT: {os.path.basename(full_path)} -> {os.path.basename(out_img)}", flush=True)
+                sdat_mod.sdat2img(transfer_list, full_path, out_img)
+                if delete_src:
+                    for rem in (full_path, transfer_list, base_prefix + ".patch.dat"):
+                        if os.path.isfile(rem):
+                            os.remove(rem)
+                full_path = out_img
 
-        extract_img_file(full_path, project_dir, delete_src=delete_src)
+            extract_img_file(full_path, project_dir, delete_src=delete_src)
+            succeeded.append(os.path.basename(fname))
+        except Exception as exc:
+            failed.append((os.path.basename(fname), str(exc)))
+            print(f"[ERROR] {os.path.basename(fname)} 分解失败，已跳过继续下一个: {exc}", file=sys.stderr, flush=True)
+    return succeeded, failed
 
 
 def _pack_kernel(source_dir: str, project_dir: str, out_dir: str, label: str, ramdisk_type: str) -> str:
@@ -467,7 +477,7 @@ def repack_directory(
                 "-f",
                 source_dir,
                 "-a",
-                mount_point,
+                f"/{label}",
             ]
             if rw_mode == 0:
                 e2fsdroid_cmd.append("-s")
@@ -599,9 +609,11 @@ def command_lpmake(
     sparse_fmt: int,
     super_size_gb: float,
     super_group: str,
+    source_dir_name: str = "input",
 ) -> str:
-    """Exact DNA-Android command_lpmake algorithm: reads images from DNA_xx/input, outputs DNA_xx/out/super.img."""
+    """Exact DNA-Android command_lpmake algorithm: reads images from DNA_xx/input or DNA_xx/out, outputs DNA_xx/out/super.img."""
     input_dir, _decomp_dir, out_dir, _cfg_dir = get_project_dirs(project_dir)
+    src_dir = out_dir if source_dir_name == "out" else input_dir
     out_super = os.path.join(out_dir, "super.img")
 
     super_size = int(super_size_gb * 1073741824)
@@ -619,7 +631,7 @@ def command_lpmake(
         fname = raw_item.strip()
         if not fname:
             continue
-        img_path = fname if os.path.isabs(fname) else os.path.join(input_dir, fname)
+        img_path = fname if os.path.isabs(fname) else os.path.join(src_dir, fname)
         if not os.path.isfile(img_path):
             raise FileNotFoundError(f"未发现镜像文件: {img_path}")
         itype = gettype_mod.gettype(img_path)
@@ -641,7 +653,7 @@ def command_lpmake(
 
         size_a = os.path.getsize(img_path)
         if super_type == "AB":
-            img_b = os.path.join(input_dir, f"{part_name}_b.img")
+            img_b = os.path.join(src_dir, f"{part_name}_b.img")
             part_args += [
                 "--partition",
                 f"{part_name}_a:none:{size_a}:{super_group}_a",
@@ -854,8 +866,8 @@ def command_merge_sparse(prefixes: List[str], project_dir: str, delete_src: bool
 
 
 def command_scan(project_dir: str, kind: str) -> None:
-    """Scan DNA_xx/input (for images/archives) or DNA_xx/decomp (for unpacked dirs)."""
-    input_dir, decomp_dir, _out_dir, cfg_dir = get_project_dirs(project_dir)
+    """Scan DNA_xx/input, DNA_xx/decomp, or DNA_xx/out."""
+    input_dir, decomp_dir, out_dir, cfg_dir = get_project_dirs(project_dir)
     items = []
 
     if kind == "dir":
@@ -882,6 +894,16 @@ def command_scan(project_dir: str, kind: str) -> None:
             full = os.path.join(input_dir, name)
             if os.path.isfile(full) and name.endswith(".img"):
                 itype = gettype_mod.gettype_display(full)
+                items.append({"value": name, "label": f"{name} ({itype})", "extra": itype})
+    elif kind == "out_img":
+        for name in sorted(os.listdir(out_dir)):
+            full = os.path.join(out_dir, name)
+            if os.path.isfile(full) and name.endswith(".img"):
+                if name == "super.img":
+                    continue
+                itype = gettype_mod.gettype_display(full)
+                if "super" in itype:
+                    continue
                 items.append({"value": name, "label": f"{name} ({itype})", "extra": itype})
     elif kind == "super":
         for name in sorted(os.listdir(input_dir)):
@@ -920,7 +942,7 @@ def main() -> int:
 
     p_scan = sub.add_parser("scan")
     p_scan.add_argument("project")
-    p_scan.add_argument("kind", choices=["dir", "br", "dat", "img", "super", "zst_img", "split_sparse"])
+    p_scan.add_argument("kind", choices=["dir", "br", "dat", "img", "out_img", "super", "zst_img", "split_sparse"])
 
     p_pl = sub.add_parser("payload-list")
     p_pl.add_argument("source")
@@ -967,6 +989,7 @@ def main() -> int:
     p_lpm.add_argument("--format", type=int, default=1)
     p_lpm.add_argument("--super-size", type=float, default=8.5)
     p_lpm.add_argument("--super-group", default="qti_dynamic_partitions")
+    p_lpm.add_argument("--source-dir", choices=["input", "out"], default="input")
 
     p_is = sub.add_parser("img-simg")
     p_is.add_argument("files")
@@ -1010,7 +1033,18 @@ def main() -> int:
                     extract_img_file(img, args.project, delete_src=False)
         elif args.cmd == "extract":
             files = [f.strip() for f in args.files.split(",") if f.strip()]
-            command_extract(files, args.project, delete_src=(args.delete == 1))
+            ok_list, fail_list = command_extract(files, args.project, delete_src=(args.delete == 1))
+            if len(files) > 1 or fail_list:
+                if ok_list:
+                    print(f"> 分解成功 ({len(ok_list)}): {', '.join(ok_list)}", flush=True)
+                if fail_list:
+                    print(
+                        f"[ERROR] 分解失败 ({len(fail_list)}): {', '.join(name for name, _ in fail_list)}",
+                        file=sys.stderr,
+                        flush=True,
+                    )
+            if fail_list:
+                return 1
         elif args.cmd == "lpunpack-list":
             items = lpunpack_mod.list_super_partitions(args.file)
             print(json.dumps(items, ensure_ascii=False))
@@ -1029,21 +1063,43 @@ def main() -> int:
                     extract_img_file(img, args.project, delete_src=False)
         elif args.cmd == "repack":
             dirs = [d.strip() for d in args.dirs.split(",") if d.strip()]
+            ok_list: List[str] = []
+            fail_list: List[Tuple[str, str]] = []
             for d in dirs:
-                repack_directory(
-                    dir_name=d,
-                    project_dir=args.project,
-                    fs_type=args.fs,
-                    out_type=args.out_type,
-                    rw_mode=args.read,
-                    auto_size=args.auto_size,
-                    sparse_fmt=args.format,
-                    br_level=args.br_level,
-                    erofs_mode=args.erofs_mode,
-                    erofs_level=args.erofs_level,
-                    f2fs_compress=args.f2fs_compress,
-                    compress_ext4=args.compress_ext4,
-                )
+                try:
+                    repack_directory(
+                        dir_name=d,
+                        project_dir=args.project,
+                        fs_type=args.fs,
+                        out_type=args.out_type,
+                        rw_mode=args.read,
+                        auto_size=args.auto_size,
+                        sparse_fmt=args.format,
+                        br_level=args.br_level,
+                        erofs_mode=args.erofs_mode,
+                        erofs_level=args.erofs_level,
+                        f2fs_compress=args.f2fs_compress,
+                        compress_ext4=args.compress_ext4,
+                    )
+                    ok_list.append(d)
+                except Exception as exc:
+                    fail_list.append((d, str(exc)))
+                    print(
+                        f"[ERROR] 分区 {d} 打包失败，已跳过继续下一个: {exc}",
+                        file=sys.stderr,
+                        flush=True,
+                    )
+            if len(dirs) > 1 or fail_list:
+                if ok_list:
+                    print(f"> 打包成功 ({len(ok_list)}): {', '.join(ok_list)}", flush=True)
+                if fail_list:
+                    print(
+                        f"[ERROR] 打包失败 ({len(fail_list)}): {', '.join(name for name, _ in fail_list)}",
+                        file=sys.stderr,
+                        flush=True,
+                    )
+            if fail_list:
+                return 1
         elif args.cmd == "lpmake":
             imgs = [i.strip() for i in args.images.split(",") if i.strip()]
             command_lpmake(
@@ -1053,6 +1109,7 @@ def main() -> int:
                 sparse_fmt=args.format,
                 super_size_gb=args.super_size,
                 super_group=args.super_group,
+                source_dir_name=args.source_dir,
             )
         elif args.cmd == "img-simg":
             files = [f.strip() for f in args.files.split(",") if f.strip()]

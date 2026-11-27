@@ -2,6 +2,7 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Interactivity;
+using Avalonia.Threading;
 using Avalonia.VisualTree;
 using DnaLinuxDesktop.Services;
 using DnaLinuxDesktop.ViewModels;
@@ -42,11 +43,16 @@ public partial class ArchivePreviewWindow : Window
             _vm.OpenEntryAsTextRequested += OnOpenEntryAsTextRequested;
     }
 
-    private void OnOpenEntryAsTextRequested(ArchiveDocument doc, string entryFullPath)
+    private async void OnOpenEntryAsTextRequested(ArchiveDocument doc, string entryFullPath)
     {
-        var editorVm = new TextEditorViewModel(doc, entryFullPath, onSaved: () => _vm?.ReloadArchive());
-        var editorWin = new TextEditorWindow { DataContext = editorVm };
-        editorWin.Show(this);
+        ArchiveListBox.ContextMenu?.Close();
+        await Task.Delay(35);
+        await Dispatcher.UIThread.InvokeAsync(() =>
+        {
+            var editorVm = new TextEditorViewModel(doc, entryFullPath, onSaved: () => _vm?.ReloadArchive());
+            var editorWin = new TextEditorWindow { DataContext = editorVm };
+            FileManagerView.ShowCenteredDetached(editorWin, this);
+        });
     }
 
     private void OnEntryDoubleTapped(object? sender, TappedEventArgs e)

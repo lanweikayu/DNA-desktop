@@ -23,6 +23,7 @@ public partial class SettingsViewModel : ObservableObject
     [ObservableProperty] private int _defaultZstdLevel = 3;
     [ObservableProperty] private string _defaultSuperGroup = "qti_dynamic_partitions";
     [ObservableProperty] private double _defaultSuperSizeGb = 8.5;
+    [ObservableProperty] private bool _createTextBackup = true;
 
     public string ProjectsRootDir => AppPaths.ProjectsRootDir;
     public string ConfigDir => AppPaths.ConfigDir;
@@ -48,6 +49,7 @@ public partial class SettingsViewModel : ObservableObject
         DefaultZstdLevel = s.DefaultZstdLevel;
         DefaultSuperGroup = s.DefaultSuperGroup;
         DefaultSuperSizeGb = s.DefaultSuperSizeGb;
+        CreateTextBackup = s.CreateTextBackup;
         _loading = false;
     }
 
@@ -64,6 +66,7 @@ public partial class SettingsViewModel : ObservableObject
         s.DefaultZstdLevel = DefaultZstdLevel;
         s.DefaultSuperGroup = string.IsNullOrWhiteSpace(DefaultSuperGroup) ? "qti_dynamic_partitions" : DefaultSuperGroup.Trim();
         s.DefaultSuperSizeGb = DefaultSuperSizeGb > 0 ? DefaultSuperSizeGb : 8.5;
+        s.CreateTextBackup = CreateTextBackup;
         TerminalLogService.Instance.FontSize = TerminalFontSize;
         SettingsService.Instance.Save();
     }
@@ -77,6 +80,7 @@ public partial class SettingsViewModel : ObservableObject
     partial void OnDefaultZstdLevelChanged(int value) => Persist();
     partial void OnDefaultSuperGroupChanged(string value) => Persist();
     partial void OnDefaultSuperSizeGbChanged(double value) => Persist();
+    partial void OnCreateTextBackupChanged(bool value) => Persist();
 
     [RelayCommand]
     private void ResetDefaults()

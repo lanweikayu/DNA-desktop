@@ -129,7 +129,35 @@ def main():
             assert os.path.isfile(os.path.join(dec, pname, "build.prop")), f"Original file missing after re-unpack in {pname}!"
             cfg_txt = open(os.path.join(dec, "config", f"{pname}_fs_config")).read()
             assert "user_added_ro_dir" not in cfg_txt, f"Stale fs_config entry survived re-unpack in {pname}!"
-        print("  [OK] EXT4 / EROFS / F2FS (input/decomp/out) + permissions + clean re-unpack verified.")
+
+        # System-as-Root (SAR) system partition ext4 repack (mke2fs -M / + e2fsdroid -a /system)
+        sar_dir = os.path.join(dec, "system")
+        os.makedirs(os.path.join(sar_dir, "system"), exist_ok=True)
+        with open(os.path.join(sar_dir, "system", "build.prop"), "w") as f:
+            f.write("ro.system.build.version.release=15\n")
+        run_cli("repack", "system", "--project", proj, "--fs", "ext4", "--out-type", "img", "--read", "1", "--auto-size", "1", "--format", "0")
+        assert os.path.isfile(os.path.join(out_d, "system.img"))
+        shutil.copy2(os.path.join(out_d, "system.img"), os.path.join(inp, "sar_check.img"))
+        run_cli("extract", "sar_check.img", "--project", proj)
+        assert os.path.isfile(os.path.join(dec, "sar_check", "system", "build.prop"))
+
+        # Batch repack skip-on-error: a failing partition MUST NOT abort remaining selected partitions
+        for old_out in ("sysdemo.img", "p_ext4.img"):
+            p_old = os.path.join(out_d, old_out)
+            if os.path.isfile(p_old):
+                os.remove(p_old)
+        env_skip = os.environ.copy()
+        env_skip["DNA_TOOLS_DIR"] = INSTALLED_TOOLS
+        env_skip["PATH"] = f"{INSTALLED_TOOLS}:{env_skip.get('PATH', '')}"
+        skip_proc = subprocess.run(
+            ["python3", "-u", INSTALLED_CLI, "repack", "sysdemo,nonexistent_bad_part,p_ext4", "--project", proj, "--fs", "ext4", "--out-type", "img"],
+            env=env_skip, capture_output=True, text=True
+        )
+        assert skip_proc.returncode == 1, f"Expected exit code 1 when one partition fails, got {skip_proc.returncode}"
+        assert os.path.isfile(os.path.join(out_d, "sysdemo.img")), "First partition missing!"
+        assert os.path.isfile(os.path.join(out_d, "p_ext4.img")), "Partition AFTER failed one MUST still be packed!"
+        assert "nonexistent_bad_part" in skip_proc.stderr
+        print("  [OK] EXT4 / EROFS / F2FS + SAR system + batch skip-on-error + clean re-unpack verified.")
 
         print("=== [3] Verify BR / DAT Pack -> out & Full Unpack Chain input -> decomp ===")
         run_cli("repack", "sysdemo", "--project", proj, "--fs", "ext4", "--out-type", "br", "--br-level", "2")
@@ -209,7 +237,17 @@ def main():
         run_cli("lpmake", "p_ext4.img,p_erofs.img", "--project", proj, "--type", "A", "--format", "0", "--super-size", "0.2", "--super-group", "qti_dynamic_partitions")
         aonly_parts = json.loads(run_cli("lpunpack-list", os.path.join(out_d, "super.img")))
         assert [x["name"] for x in aonly_parts] == ["p_ext4", "p_erofs"] and aonly_parts[0]["super_type"] == "A-only"
-        print("  [OK] Super VAB (slot A & slot B) / Dual-AB / A-only unpack, 0B ignore, and naming verified.")
+
+        # 4e. Repack Super reading directly from out/ directory (--source-dir out) -> still outputs out/super.img
+        shutil.copy2(os.path.join(inp, "p_ext4.img"), os.path.join(out_d, "from_out_ext4.img"))
+        shutil.copy2(os.path.join(inp, "p_erofs.img"), os.path.join(out_d, "from_out_erofs.img"))
+        out_scan = json.loads(run_cli("scan", proj, "out_img"))
+        out_names = [x["value"] for x in out_scan]
+        assert "from_out_ext4.img" in out_names and "from_out_erofs.img" in out_names and "super.img" not in out_names
+        run_cli("lpmake", "from_out_ext4.img,from_out_erofs.img", "--project", proj, "--type", "VAB", "--format", "0", "--super-size", "0.2", "--super-group", "qti_dynamic_partitions", "--source-dir", "out")
+        out_super_parts = json.loads(run_cli("lpunpack-list", os.path.join(out_d, "super.img")))
+        assert [x["name"] for x in out_super_parts] == ["from_out_ext4", "from_out_erofs"]
+        print("  [OK] Super VAB (slot A & slot B) / Dual-AB / A-only / --source-dir out unpack, 0B ignore, and naming verified.")
 
         print("=== [5] Verify Kernel/Boot Image (input -> decomp -> out) ===")
         ram_src = os.path.join(tmp_http, "ram")

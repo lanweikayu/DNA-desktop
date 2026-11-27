@@ -2,6 +2,13 @@ using DnaLinuxDesktop.Models;
 
 namespace DnaLinuxDesktop.Services;
 
+public enum FileConflictAction
+{
+    Overwrite,
+    KeepBoth,
+    Skip
+}
+
 public class FileManagerService
 {
     public static FileManagerService Instance { get; } = new();
@@ -267,57 +274,150 @@ public class FileManagerService
         }
     }
 
-    public void CopyEntries(IEnumerable<string> sourcePaths, string targetDir)
+    public bool EntryExists(string path)
     {
-        var safeTarget = ClampToRoot(targetDir);
-        foreach (var src in sourcePaths)
+        if (File.Exists(path) || Directory.Exists(path))
+            return true;
+        try
         {
-            var fullSrc = Path.GetFullPath(src);
-            if (!IsInsideRoot(fullSrc))
-                throw new UnauthorizedAccessException($"源路径不在总工程目录内: {fullSrc}");
-
-            var name = Path.GetFileName(fullSrc);
-            var dest = GetNonConflictingPath(Path.Combine(safeTarget, name));
-            CopySingle(fullSrc, dest);
-            TerminalLogService.Instance.Success($"[文件管理] 已复制: {fullSrc} -> {dest}");
+            return new FileInfo(path).LinkTarget != null;
+        }
+        catch
+        {
+            return false;
         }
     }
 
-    public void MoveEntries(IEnumerable<string> sourcePaths, string targetDir)
+    public bool HasPasteConflict(string sourcePath, string targetDir, bool isMove)
     {
         var safeTarget = ClampToRoot(targetDir);
-        foreach (var src in sourcePaths)
+        var fullSrc = Path.GetFullPath(sourcePath);
+        var name = Path.GetFileName(fullSrc);
+        var dest = Path.GetFullPath(Path.Combine(safeTarget, name));
+        if (isMove && fullSrc.Equals(dest, StringComparison.Ordinal))
+            return false;
+        return EntryExists(dest);
+    }
+
+    private static void DeleteExistingTarget(string dest)
+    {
+        var fsi = Directory.Exists(dest) ? (FileSystemInfo)new DirectoryInfo(dest) : new FileInfo(dest);
+        if (fsi.LinkTarget != null)
         {
-            var fullSrc = Path.GetFullPath(src);
-            if (!IsInsideRoot(fullSrc) || fullSrc.Equals(RootDir, StringComparison.Ordinal))
-                throw new UnauthorizedAccessException($"源路径不可移动: {fullSrc}");
-
-            var name = Path.GetFileName(fullSrc);
-            var dest = Path.Combine(safeTarget, name);
-            if (fullSrc.Equals(Path.GetFullPath(dest), StringComparison.Ordinal))
-                continue;
-            if (File.Exists(dest) || Directory.Exists(dest))
-                dest = GetNonConflictingPath(dest);
-
-            var fsi = Directory.Exists(fullSrc) ? (FileSystemInfo)new DirectoryInfo(fullSrc) : new FileInfo(fullSrc);
-            if (fsi.LinkTarget != null)
-            {
-                File.CreateSymbolicLink(dest, fsi.LinkTarget);
-                if (Directory.Exists(fullSrc)) Directory.Delete(fullSrc, false);
-                else File.Delete(fullSrc);
-            }
-            else if (Directory.Exists(fullSrc))
-            {
-                if (Path.GetFullPath(dest).StartsWith(fullSrc + Path.DirectorySeparatorChar, StringComparison.Ordinal))
-                    throw new InvalidOperationException("不能将文件夹移动到其自身子目录中");
-                Directory.Move(fullSrc, dest);
-            }
-            else
-            {
-                File.Move(fullSrc, dest);
-            }
-            TerminalLogService.Instance.Success($"[文件管理] 已移动: {fullSrc} -> {dest}");
+            if (Directory.Exists(dest)) Directory.Delete(dest, false);
+            else File.Delete(dest);
         }
+        else if (Directory.Exists(dest))
+        {
+            ProjectService.DeleteDirectorySafe(dest);
+        }
+        else if (File.Exists(dest))
+        {
+            File.Delete(dest);
+        }
+    }
+
+    public void CopySingleEntry(string sourcePath, string targetDir, FileConflictAction conflictAction = FileConflictAction.KeepBoth)
+    {
+        var safeTarget = ClampToRoot(targetDir);
+        var fullSrc = Path.GetFullPath(sourcePath);
+        if (!IsInsideRoot(fullSrc))
+            throw new UnauthorizedAccessException($"源路径不在总工程目录内: {fullSrc}");
+
+        var name = Path.GetFileName(fullSrc);
+        var dest = Path.Combine(safeTarget, name);
+        var fullDest = Path.GetFullPath(dest);
+
+        if (Directory.Exists(fullSrc) && new DirectoryInfo(fullSrc).LinkTarget == null
+            && fullDest.StartsWith(fullSrc + Path.DirectorySeparatorChar, StringComparison.Ordinal))
+            throw new InvalidOperationException("不能将文件夹复制到其自身子目录中");
+
+        if (EntryExists(dest))
+        {
+            switch (conflictAction)
+            {
+                case FileConflictAction.Skip:
+                    TerminalLogService.Instance.Info($"[文件管理] 已跳过同名项: {name}");
+                    return;
+                case FileConflictAction.KeepBoth:
+                    dest = GetNonConflictingPath(dest);
+                    break;
+                case FileConflictAction.Overwrite:
+                    if (fullSrc.Equals(fullDest, StringComparison.Ordinal))
+                    {
+                        TerminalLogService.Instance.Info($"[文件管理] 源与目标相同，已保留原文件: {name}");
+                        return;
+                    }
+                    DeleteExistingTarget(dest);
+                    break;
+            }
+        }
+
+        CopySingle(fullSrc, dest);
+        TerminalLogService.Instance.Success($"[文件管理] 已复制: {fullSrc} -> {dest}");
+    }
+
+    public void MoveSingleEntry(string sourcePath, string targetDir, FileConflictAction conflictAction = FileConflictAction.KeepBoth)
+    {
+        var safeTarget = ClampToRoot(targetDir);
+        var fullSrc = Path.GetFullPath(sourcePath);
+        if (!IsInsideRoot(fullSrc) || fullSrc.Equals(RootDir, StringComparison.Ordinal))
+            throw new UnauthorizedAccessException($"源路径不可移动: {fullSrc}");
+
+        var name = Path.GetFileName(fullSrc);
+        var dest = Path.Combine(safeTarget, name);
+        var fullDest = Path.GetFullPath(dest);
+        if (fullSrc.Equals(fullDest, StringComparison.Ordinal))
+            return;
+
+        if (Directory.Exists(fullSrc) && new DirectoryInfo(fullSrc).LinkTarget == null
+            && fullDest.StartsWith(fullSrc + Path.DirectorySeparatorChar, StringComparison.Ordinal))
+            throw new InvalidOperationException("不能将文件夹移动到其自身子目录中");
+
+        if (EntryExists(dest))
+        {
+            switch (conflictAction)
+            {
+                case FileConflictAction.Skip:
+                    TerminalLogService.Instance.Info($"[文件管理] 已跳过同名项: {name}");
+                    return;
+                case FileConflictAction.KeepBoth:
+                    dest = GetNonConflictingPath(dest);
+                    break;
+                case FileConflictAction.Overwrite:
+                    DeleteExistingTarget(dest);
+                    break;
+            }
+        }
+
+        var fsi = Directory.Exists(fullSrc) ? (FileSystemInfo)new DirectoryInfo(fullSrc) : new FileInfo(fullSrc);
+        if (fsi.LinkTarget != null)
+        {
+            File.CreateSymbolicLink(dest, fsi.LinkTarget);
+            if (Directory.Exists(fullSrc)) Directory.Delete(fullSrc, false);
+            else File.Delete(fullSrc);
+        }
+        else if (Directory.Exists(fullSrc))
+        {
+            Directory.Move(fullSrc, dest);
+        }
+        else
+        {
+            File.Move(fullSrc, dest);
+        }
+        TerminalLogService.Instance.Success($"[文件管理] 已移动: {fullSrc} -> {dest}");
+    }
+
+    public void CopyEntries(IEnumerable<string> sourcePaths, string targetDir, FileConflictAction conflictAction = FileConflictAction.KeepBoth)
+    {
+        foreach (var src in sourcePaths)
+            CopySingleEntry(src, targetDir, conflictAction);
+    }
+
+    public void MoveEntries(IEnumerable<string> sourcePaths, string targetDir, FileConflictAction conflictAction = FileConflictAction.KeepBoth)
+    {
+        foreach (var src in sourcePaths)
+            MoveSingleEntry(src, targetDir, conflictAction);
     }
 
     public void CreateSymlink(string currentDir, string linkName, string targetPath)

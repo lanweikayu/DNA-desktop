@@ -246,6 +246,31 @@
       </Border>
     </Border>
 
+    <!-- Inline Modal: Copy/Move Name Conflict Resolution -->
+    <Border Classes="modal-backdrop"
+            Classes.open="{Binding IsConflictDialogOpen}"
+            Background="{DynamicResource ModalOverlayBrush}"
+            ZIndex="25">
+      <Border Classes="modal-card"
+              Background="{DynamicResource PanelBackgroundBrush}" BorderBrush="{DynamicResource CardBorderBrush}"
+              BorderThickness="1" CornerRadius="10" Width="440" Padding="20"
+              HorizontalAlignment="Center" VerticalAlignment="Center">
+        <StackPanel Spacing="12">
+          <TextBlock Text="{Binding L[FmConflictTitle]}" FontSize="16" FontWeight="Bold" />
+          <TextBlock Text="{Binding ConflictMessage}" FontSize="13.5" TextWrapping="Wrap" />
+          <CheckBox IsChecked="{Binding ConflictApplyToAll}">
+            <TextBlock Text="{Binding L[FmConflictApplyAll]}" FontSize="12" Foreground="{DynamicResource MutedTextBrush}" />
+          </CheckBox>
+          <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Spacing="8" Margin="0,6,0,0">
+            <Button Content="{Binding L[Cancel]}" Command="{Binding CancelPendingPasteCommand}" Padding="11,6" CornerRadius="6" />
+            <Button Content="{Binding L[FmConflictSkip]}" Command="{Binding ResolveConflictSkipCommand}" Padding="12,6" CornerRadius="6" />
+            <Button Content="{Binding L[FmConflictKeepBoth]}" Command="{Binding ResolveConflictKeepBothCommand}" Padding="12,6" CornerRadius="6" />
+            <Button Content="{Binding L[FmConflictOverwrite]}" Command="{Binding ResolveConflictOverwriteCommand}" Classes="primary-btn" Padding="14,6" />
+          </StackPanel>
+        </StackPanel>
+      </Border>
+    </Border>
+
     <!-- Inline Modal: Delete Confirmation -->
     <Border Classes="modal-backdrop"
             Classes.open="{Binding IsDeleteConfirmOpen}"

@@ -52,6 +52,44 @@ fmVm.SelectAllCommand.Execute(null);
 fmVm.ConfirmDeleteCommand.Execute(null);
 Assert(fmVm.Entries.Count == 0, "Multi-delete failed");
 
+// Conflict resolution prompt on Copy & Move: Overwrite / KeepBoth / Skip / ApplyToAll
+File.WriteAllText(Path.Combine(outDir, "a.txt"), "OLD_OUT_A");
+File.WriteAllText(Path.Combine(outDir, "b.txt"), "OLD_OUT_B");
+fmVm.NavigateTo(inpDir);
+fmVm.ClearSelectionCommand.Execute(null);
+fmVm.Entries.First(e => e.Name == "a.txt").IsSelected = true;
+fmVm.Entries.First(e => e.Name == "b.txt").IsSelected = true;
+fmVm.UpdateSelectionStats();
+fmVm.CopySelectedCommand.Execute(null);
+fmVm.NavigateTo(outDir);
+fmVm.PasteClipboardCommand.Execute(null);
+Assert(fmVm.IsConflictDialogOpen && fmVm.ConflictMessage.Contains("a.txt"), "Copy conflict dialog must open for a.txt");
+// 1) Skip a.txt -> keeps OLD_OUT_A, moves to b.txt conflict
+fmVm.ResolveConflictSkipCommand.Execute(null);
+Assert(File.ReadAllText(Path.Combine(outDir, "a.txt")) == "OLD_OUT_A", "Skip should preserve existing a.txt");
+Assert(fmVm.IsConflictDialogOpen && fmVm.ConflictMessage.Contains("b.txt"), "Should next prompt for b.txt");
+// 2) KeepBoth b.txt -> creates b_copy1.txt and preserves OLD_OUT_B
+fmVm.ResolveConflictKeepBothCommand.Execute(null);
+Assert(!fmVm.IsConflictDialogOpen, "Conflict dialog should close after last item");
+Assert(File.ReadAllText(Path.Combine(outDir, "b.txt")) == "OLD_OUT_B" && File.ReadAllText(Path.Combine(outDir, "b_copy1.txt")) == "2", "KeepBoth failed");
+// 3) Overwrite via Move conflict
+var mvSrc = Path.Combine(inpDir, "mv_test.txt");
+File.WriteAllText(mvSrc, "NEW_MV");
+File.WriteAllText(Path.Combine(outDir, "mv_test.txt"), "OLD_MV");
+fmVm.NavigateTo(inpDir);
+fmVm.ClearSelectionCommand.Execute(null);
+fmVm.Entries.First(e => e.Name == "mv_test.txt").IsSelected = true;
+fmVm.UpdateSelectionStats();
+fmVm.MoveSelectedCommand.Execute(null);
+fmVm.NavigateTo(outDir);
+fmVm.PasteClipboardCommand.Execute(null);
+Assert(fmVm.IsConflictDialogOpen && fmVm.ConflictMessage.Contains("mv_test.txt"), "Move conflict dialog must open");
+fmVm.ResolveConflictOverwriteCommand.Execute(null);
+Assert(!fmVm.IsConflictDialogOpen && !File.Exists(mvSrc) && File.ReadAllText(Path.Combine(outDir, "mv_test.txt")) == "NEW_MV", "Move overwrite failed");
+// Clean outDir for subsequent tests
+fmVm.SelectAllCommand.Execute(null);
+fmVm.ConfirmDeleteCommand.Execute(null);
+
 // Symlink + root sandbox check
 var fmSvc = FileManagerService.Instance;
 Assert(!fmSvc.IsInsideRoot("/etc"), "Must reject paths outside ~/DNA");
@@ -73,17 +111,42 @@ Assert(!trunc && searchHits.Count == 1 && searchHits[0].Name == "build.prop" && 
 var (wildHits, _) = fmSvc.SearchEntries(inpDir, "*.prop", recursive: true);
 Assert(wildHits.Count == 2, $"Wildcard search expected 2 .prop files, got {wildHits.Count}");
 
-// TextEditorViewModel: any-suffix open, find, replace current, replace all, paste-replace, save LF
-var propPath = Path.Combine(inpDir, "sub_renamed", "build.prop");
-var edVm = new TextEditorViewModel(propPath);
-Assert(!edVm.HasLoadError && !edVm.IsDirty && edVm.LineEndingDisplay == "LF", "TextEditor load failed");
-edVm.SearchText = "DNA";
-Assert(edVm.MatchSummary.Contains("2"), $"Expected 2 matches, got {edVm.MatchSummary}");
-edVm.ReplaceText = "DNA_LINUX";
-edVm.ReplaceAllCommand.Execute(null);
-Assert(edVm.IsDirty && edVm.Content.Contains("ro.product.model=DNA_LINUX") && edVm.Content.Contains("ro.product.brand=DNA_LINUX"), "ReplaceAll failed");
-Assert(edVm.SaveDocument() && !edVm.IsDirty, "TextEditor save failed");
-Assert(File.ReadAllText(propPath).Contains("ro.product.model=DNA_LINUX"), "Saved text missing on disk");
+// TextEditorViewModel: any-suffix open, find, replace current, replace all, .bak backup toggle, save LF
+var origBakSetting = SettingsService.Instance.Current.CreateTextBackup;
+try
+{
+    SettingsService.Instance.Current.CreateTextBackup = true;
+    var propPath = Path.Combine(inpDir, "sub_renamed", "build.prop");
+    var bakPath = propPath + ".bak";
+    var edVm = new TextEditorViewModel(propPath);
+    Assert(!edVm.HasLoadError && !edVm.IsDirty && edVm.LineEndingDisplay == "LF", "TextEditor load failed");
+    edVm.SearchText = "DNA";
+    Assert(edVm.MatchSummary.Contains("2"), $"Expected 2 matches, got {edVm.MatchSummary}");
+    edVm.ReplaceText = "DNA_LINUX";
+    edVm.ReplaceAllCommand.Execute(null);
+    Assert(edVm.IsDirty && edVm.Content.Contains("ro.product.model=DNA_LINUX") && edVm.Content.Contains("ro.product.brand=DNA_LINUX"), "ReplaceAll failed");
+    Assert(edVm.SaveDocument() && !edVm.IsDirty, "TextEditor save failed");
+    Assert(File.ReadAllText(propPath).Contains("ro.product.model=DNA_LINUX"), "Saved text missing on disk");
+    Assert(File.Exists(bakPath) && File.ReadAllText(bakPath).Contains("ro.product.model=DNA\n"), ".bak backup must preserve pre-edit content");
+
+    // 2nd save in the same session must NOT clobber original .bak
+    edVm.Content += "ro.extra=1\n";
+    Assert(edVm.SaveDocument(), "2nd save failed");
+    Assert(!File.ReadAllText(bakPath).Contains("ro.extra=1"), "2nd save in same session should preserve original .bak");
+
+    // Disabled in Settings: no .bak generated
+    SettingsService.Instance.Current.CreateTextBackup = false;
+    var noBakFile = Path.Combine(inpDir, "sub_renamed", "nobak.conf");
+    File.WriteAllText(noBakFile, "key=1\n");
+    var edNoBak = new TextEditorViewModel(noBakFile);
+    edNoBak.Content = "key=2\n";
+    Assert(edNoBak.SaveDocument(), "No-bak save failed");
+    Assert(!File.Exists(noBakFile + ".bak"), "Must NOT create .bak when CreateTextBackup is false");
+}
+finally
+{
+    SettingsService.Instance.Current.CreateTextBackup = origBakSetting;
+}
 
 // ArchivePreviewService: any-suffix ZIP/APK/JAR preview, virtual dirs, search, read/save text entry, extract
 var fakeApkPath = Path.Combine(inpDir, "custom_no_zip_ext.dat_archive");

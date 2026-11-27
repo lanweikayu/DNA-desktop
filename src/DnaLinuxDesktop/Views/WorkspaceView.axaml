@@ -349,6 +349,9 @@
 
             <!-- 6. REPACK SUPER -->
             <StackPanel Spacing="10" IsVisible="{Binding IsRepackSuper}">
+              <TextBlock Text="{Binding L[SuperSourceDir]}" FontSize="12" FontWeight="SemiBold" />
+              <ComboBox ItemsSource="{Binding SuperSourceDirOptions}" SelectedItem="{Binding SuperSourceDir}" HorizontalAlignment="Stretch" />
+
               <TextBlock Text="{Binding L[SuperType]}" FontSize="12" FontWeight="SemiBold" />
               <ComboBox ItemsSource="{Binding SuperTypeOptions}" SelectedIndex="{Binding SuperTypeIndex}" HorizontalAlignment="Stretch" />
 

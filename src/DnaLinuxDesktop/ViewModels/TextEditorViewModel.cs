@@ -18,6 +18,7 @@ public partial class TextEditorViewModel : ObservableObject
     private bool _hasUtf8Bom;
     private bool _useCrLf;
     private bool _suppressDirty;
+    private bool _backupCreatedThisSession;
     private List<int> _matchOffsets = new();
 
     [ObservableProperty] private string _displayName = string.Empty;
@@ -389,8 +390,22 @@ public partial class TextEditorViewModel : ObservableObject
             var utf8 = new UTF8Encoding(encoderShouldEmitUTF8Identifier: _hasUtf8Bom);
             var bytes = utf8.GetBytes(outputText);
 
+            string? createdBackupName = null;
             if (!string.IsNullOrEmpty(_diskFilePath))
             {
+                if (IsDirty
+                    && SettingsService.Instance.Current.CreateTextBackup
+                    && !_backupCreatedThisSession
+                    && File.Exists(_diskFilePath)
+                    && !_diskFilePath.EndsWith(".bak", StringComparison.OrdinalIgnoreCase))
+                {
+                    var bakPath = _diskFilePath + ".bak";
+                    File.Copy(_diskFilePath, bakPath, overwrite: true);
+                    _backupCreatedThisSession = true;
+                    createdBackupName = Path.GetFileName(bakPath);
+                    TerminalLogService.Instance.Info($"[文本编辑] 已生成备份: {bakPath}");
+                }
+
                 File.WriteAllBytes(_diskFilePath, bytes);
                 TerminalLogService.Instance.Success($"[文本编辑] 已保存: {_diskFilePath}");
             }
@@ -402,7 +417,9 @@ public partial class TextEditorViewModel : ObservableObject
             _savedSnapshot = normalized;
             IsDirty = false;
             OnPropertyChanged(nameof(WindowTitle));
-            StatusNotice = $"已保存 ({DateTime.Now:HH:mm:ss})";
+            StatusNotice = createdBackupName != null
+                ? $"已保存并生成 {createdBackupName} ({DateTime.Now:HH:mm:ss})"
+                : $"已保存 ({DateTime.Now:HH:mm:ss})";
             _onSavedCallback?.Invoke();
             return true;
         }

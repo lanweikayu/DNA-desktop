@@ -6,13 +6,13 @@
 
 ### 核心特性一览
 
-- **完整镜像分解（释放权限配置）**：支持 `payload.bin`（本地 ZIP/BIN 及云端 HTTP Range 链接）、`.new.dat.br`、`.new.dat`（含分段 `.dat.1..99`）、`.img`（自动识别 `sparse` / `ext4` / `erofs` / `f2fs` / `super` / `kernel`）、`super.img`（支持 raw/sparse 直接解析分区表与按需提取），分解 EXT4/EROFS/F2FS 时同步释放 `config/{分区}_fs_config`、`config/{分区}_file_contexts` 与 `config/{分区}_info`。
-- **完整镜像合成**：独立拆分为「合成 img」「合成 dat」「合成 br」「合成 super」四项功能，支持 EXT4（读写 `rw`/只读 `ro`、自动/原大小、`resize2fs -M` 空间压缩）、EROFS（`lz4hc` / `lz4` / `lzma` + 0-9 压缩等级）、F2FS（Android 压缩与只读属性）、Kernel/Boot（`magiskboot` + `cpio`）、Super（`a_only` / `ab` / `virtual_ab`，支持 `raw` 与 `sparse`），且按需求移除「去除 AVB / data 加密」功能。
+- **完整镜像分解（释放权限配置）**：支持 `payload.bin`（本地 ZIP/BIN 及云端 HTTP Range 链接）、`.new.dat.br`、`.new.dat`（含分段 `.dat.1..99`）、`.img`（自动识别 `sparse` / `ext4` / `erofs` / `f2fs` / `super` / `kernel`）、`super.img`（支持 raw/sparse 直接解析分区表，VAB/AB/A-only 智能忽略 0B 空闲槽位与槽位后缀处理），分解前彻底清理旧目录与旧权限配置以保证完全重新分解，并同步释放 `decomp/config/{分区}_fs_config`、`{分区}_file_contexts` 与 `{分区}_info`。
+- **完整镜像合成**：独立拆分为「合成 img」「合成 dat」「合成 br」「合成 super」四项功能，支持 EXT4（完整兼容 System-as-Root 根挂载点与权限前缀、读写 `rw`/只读 `ro`、自动/原大小、`resize2fs -M` 空间压缩）、EROFS（`lz4hc` / `lz4` / `lzma` + 0-9 压缩等级）、F2FS（Android 压缩与只读属性）、Kernel/Boot（`magiskboot` + `cpio`）、Super（`a_only` / `ab` / `virtual_ab`，支持 `raw` 与 `sparse`，合并路径可选 `input` 或 `out`，输出统一写入 `out/super.img`）；批量打包/分解单分区失败自动跳过并继续执行其余项；按需求移除「去除 AVB / data 加密」功能。
 - **格式转换**：`img-simg` 互转、`img-dat-br` 转换、`zst-img` 互转、合并 Sparse 分段。
-- **常驻终端日志**：全流程实时无缓冲流式输出所有子进程标准输出与标准错误，**严禁 `> /dev/null` 或 `1>null`**，便于失败排查。
-- **内置文件管理器**：严格限定于总工程目录 `~/DNA` 内，支持浏览、导入外部文件、新建文件夹、复制、移动、粘贴、删除及创建软链接。
+- **常驻终端日志**：全流程实时无缓冲流式输出所有子进程标准输出与标准错误，**严禁 `> /dev/null` 或 `1>null`**，支持深/浅主题自适应语义着色（成功绿/失败红）与虚拟化防卡顿渲染。
+- **内置文件管理器与工具**：严格限定于总工程目录 `~/DNA` 内，支持多选、导入、新建目录、重命名（`F2`）、递归/通配符文件搜索、复制/移动同名冲突询问（替换/保留两个/跳过）、删除及创建软链接；支持右键不分后缀「以压缩包打开」（APK/JAR/ZIP/TAR 浏览、搜索、提取、包内编辑回写）与「以文本打开」（查找/替换/粘贴替换/LF-CRLF/可配置 `.bak` 备份）。
 - **扩展插件系统**：支持原生 `plugin.json` 插件与原 `DNA-Android` (`KrScript`) `index.xml` 兼容插件。
-- **主题与多语言**：支持深色/浅色/跟随系统主题切换及简体中文/English 实时切换，配置持久化于 `~/.DNA/settings.json`。
+- **主题、无白边外壳与多语言**：无系统宽白边自适应自定义标题栏与矢量图标，支持深色/浅色/跟随系统主题切换及简体中文/English 实时切换，配置持久化于 `~/.DNA/settings.json`。
 
 ---
 

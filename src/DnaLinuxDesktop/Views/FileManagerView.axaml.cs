@@ -4,6 +4,7 @@ using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Platform.Storage;
+using Avalonia.Threading;
 using Avalonia.VisualTree;
 using DnaLinuxDesktop.Models;
 using DnaLinuxDesktop.ViewModels;
@@ -51,22 +52,55 @@ public partial class FileManagerView : UserControl
         }
     }
 
-    private void OnOpenFileAsTextRequested(string filePath)
+    internal static void ShowCenteredDetached(Window win, Window? referenceWindow)
     {
-        var owner = TopLevel.GetTopLevel(this) as Window;
-        var vm = new TextEditorViewModel(filePath, onSaved: () => _boundVm?.NotifyExternalModification());
-        var win = new TextEditorWindow { DataContext = vm };
-        if (owner != null) win.Show(owner);
-        else win.Show();
+        if (referenceWindow != null && referenceWindow.Bounds.Width > 0 && referenceWindow.Bounds.Height > 0)
+        {
+            var scale = referenceWindow.RenderScaling;
+            int rw = (int)Math.Round(referenceWindow.Bounds.Width * scale);
+            int rh = (int)Math.Round(referenceWindow.Bounds.Height * scale);
+            int ww = (int)Math.Round(win.Width * scale);
+            int wh = (int)Math.Round(win.Height * scale);
+            int x = referenceWindow.Position.X + Math.Max(0, (rw - ww) / 2);
+            int y = referenceWindow.Position.Y + Math.Max(0, (rh - wh) / 2);
+            win.WindowStartupLocation = WindowStartupLocation.Manual;
+            win.Position = new PixelPoint(x, y);
+        }
+        else
+        {
+            win.WindowStartupLocation = WindowStartupLocation.CenterScreen;
+        }
+
+        // Open as an independent top-level window (no WM_TRANSIENT_FOR) after ContextMenu
+        // teardown completes, preventing WSLg/X11 focus-steal hide-and-reappear flicker.
+        win.Show();
+        win.Activate();
     }
 
-    private void OnOpenFileAsArchiveRequested(string filePath)
+    private async void OnOpenFileAsTextRequested(string filePath)
     {
-        var owner = TopLevel.GetTopLevel(this) as Window;
-        var vm = new ArchivePreviewViewModel(filePath, onFileSystemChanged: () => _boundVm?.NotifyExternalModification());
-        var win = new ArchivePreviewWindow { DataContext = vm };
-        if (owner != null) win.Show(owner);
-        else win.Show();
+        FileListBox.ContextMenu?.Close();
+        await Task.Delay(35);
+        await Dispatcher.UIThread.InvokeAsync(() =>
+        {
+            var owner = TopLevel.GetTopLevel(this) as Window;
+            var vm = new TextEditorViewModel(filePath, onSaved: () => _boundVm?.NotifyExternalModification());
+            var win = new TextEditorWindow { DataContext = vm };
+            ShowCenteredDetached(win, owner);
+        });
+    }
+
+    private async void OnOpenFileAsArchiveRequested(string filePath)
+    {
+        FileListBox.ContextMenu?.Close();
+        await Task.Delay(35);
+        await Dispatcher.UIThread.InvokeAsync(() =>
+        {
+            var owner = TopLevel.GetTopLevel(this) as Window;
+            var vm = new ArchivePreviewViewModel(filePath, onFileSystemChanged: () => _boundVm?.NotifyExternalModification());
+            var win = new ArchivePreviewWindow { DataContext = vm };
+            ShowCenteredDetached(win, owner);
+        });
     }
 
     private void OnFileListPointerPressed(object? sender, PointerPressedEventArgs e)

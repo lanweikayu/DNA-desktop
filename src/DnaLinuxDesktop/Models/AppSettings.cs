@@ -11,4 +11,5 @@ public class AppSettings
     public int DefaultZstdLevel { get; set; } = 3;
     public string DefaultSuperGroup { get; set; } = "qti_dynamic_partitions";
     public double DefaultSuperSizeGb { get; set; } = 8.5;
+    public bool CreateTextBackup { get; set; } = true;
 }

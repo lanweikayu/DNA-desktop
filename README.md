@@ -1,0 +1,106 @@
+# DNA-linux-desktop
+
+面向 Android ROM 开发者的 Linux 桌面图形化镜像解包、打包与编辑工作台。  
+基于对 `DNA-Android.apk` 的核心算法逆向分析，采用 **Linux `x86_64` 原生工具链**与 **Avalonia UI (.NET 10)** 构建，提供标准 Debian/Ubuntu 安装包 `DNA-linux-desktop-install.deb`，安装后在终端任意位置输入 `DNA` 即可启动。
+
+---
+
+## 功能特性
+
+### 1. 镜像分解（自动释放权限配置）
+- **支持格式**：`payload.bin`（本地 `.zip`/`.bin` 与云端 HTTP Range 按需提取）、`.new.dat.br`、`.new.dat`（含分段 `.dat.1..99`）、`.img`（自动识别 `sparse` / `ext4` / `erofs` / `f2fs` / `super` / `kernel`）及 `super.img`（raw/sparse 免转换解析）。
+- **权限配置导出**：分解 `ext4` / `erofs` / `f2fs` 时自动生成 `decomp/config/{分区}_fs_config`、`{分区}_file_contexts` 与 `{分区}_info`。
+- **Super 智能分槽解析**：自动识别 `VAB` / `AB` / `A-only`，统一忽略 `0 B` 空闲槽位；`VAB` 与单槽 `AB` 自动去除 `_a`/`_b` 后缀输出 `system.img`，双槽 `AB` 保留 `_a`/`_b` 避免互盖。
+- **完全重新分解**：再次分解同一镜像前，先递归清理旧目录（含只读权限文件/目录）及旧权限配置文件，保证全新解包状态。
+- **批量容错**：多选分解时若单项失败自动记录日志并跳过，继续分解剩余文件。
+
+### 2. 镜像合成与格式转换
+- **独立合成入口**：拆分为「合成 img」「合成 dat」「合成 br」「合成 super」，按需展示各自支持的参数，不包含去除 AVB / data 加密选项。
+- **文件系统支持**：
+  - `EXT4`：支持读写（`rw`）/ 只读（`ro`）、自动/原镜像大小、`resize2fs -M` 空间压缩，完整兼容 Android 10+ System-as-Root (`system`) 挂载点与权限匹配。
+  - `EROFS`：支持 `lz4hc` / `lz4` / `lzma` 压缩方式与 `0–9` 压缩等级。
+  - `F2FS`：支持 Android 压缩与只读属性。
+  - `Kernel / Boot`：基于 `magiskboot` + `cpio` 解包与重打包。
+- **Super 合成**：支持 `virtual_ab`、`ab`、`a_only` 与 `raw`/`sparse` 格式；支持切换 **合并路径**（默认 `input`，可切换 `out` 直接合并新打包镜像，输出统一位于 `out/super.img`）。
+- **批量打包容错**：多选打包时若某个分区失败，自动标红跳过并继续打包其余已选分区，结束后输出成功/失败汇总。
+- **格式转换**：`img-simg` 互转、`img-dat-br` 转换、`zst-img` 互转、合并 Sparse 分段。
+
+### 3. 内置文件管理器与编辑/预览工具
+- **安全沙箱**：根目录严格限定于 `~/DNA`，支持复选框 + `Ctrl`/`Shift` 多选、全选/反选、导入、新建目录、创建软链接、删除。
+- **重命名与搜索**：支持文件/文件夹/软链接重命名（工具栏、右键菜单或 `F2`）；支持递归与通配符（如 `*.prop`）后台异步搜索，结果支持右键「定位所在目录」。
+- **同名冲突处理**：复制或移动遇到同名文件/目录时弹窗询问 **替换 / 保留两个 / 跳过**，支持批量勾选「后续同名冲突应用相同操作」。
+- **右键不分后缀打开**：对任意文件右键均可选择：
+  - **以压缩包打开**：按文件头识别 `.apk`、`.jar`、`.apex`、`.zip` 及 `.tar`/`.tar.gz`/`.tar.xz`/`.tar.zst`，支持包内目录浏览、即时筛选、提取选中/全部解压，以及双击直接编辑 ZIP/APK/JAR 内文本并回写保存。
+  - **以文本打开**：内置文本编辑器，支持 `.prop`/`.conf`/`.json`/`.xml`/`.rc` 等任意后缀文本修改、UTF-8 与 `LF`/`CRLF` 切换、查找/替换/全部替换、复制/粘贴/粘贴替换、撤销/重做、`Ctrl+S` 保存；默认修改保存时自动生成同名 `.bak` 备份（可在「设置 -> 编辑器」中关闭）。
+
+### 4. 界面、日志终端与插件系统
+- **布局与视觉**：启动页/设置页 `1:4` 二段式、二级活页 `1:1:1:2` 四段式；无系统宽白边自适应自定义标题栏、矢量图标、页面与弹窗过渡动画；支持深色 / 浅色 / 跟随系统主题及中文 / English 切换。
+- **常驻日志终端**：左侧常驻不随页面切换消失，所有底层命令 stdout/stderr 实时无缓冲流式输出（严禁 `> /dev/null`）；采用无锁队列 + 虚拟化列表防止大日志卡顿，按深/浅主题自动适配语义着色（成功绿、失败红、警告橙、命令蓝）并支持自动滚动与任务中止。
+- **插件扩展**：支持原生 `plugin.json` 及兼容 `DNA-Android` 的 `index.xml` 插件，存放于 `~/.DNA/plugins/`。
+
+---
+
+## 目录规范
+
+| 路径 | 用途 |
+|---|---|
+| `/usr/local/DNA/` | 程序安装目录（主程序、`engine/`、`tools/`） |
+| `/usr/local/bin/DNA` | 全局终端启动入口（终端输入 `DNA` 启动） |
+| `~/.DNA/` | 配置文件 `settings.json` 与已安装插件 `plugins/` |
+| `~/DNA/` | 总工程目录（存放 `DNA_*` 工程文件夹，文件管理器根目录） |
+| `~/DNA/DNA_<名称>/input/` | 待分解/转换/合并的原始镜像与压缩包 |
+| `~/DNA/DNA_<名称>/decomp/` | 分解后的分区目录，权限配置位于 `decomp/config/` |
+| `~/DNA/DNA_<名称>/out/` | 合成与格式转换的输出产物 |
+
+---
+
+## 安装与使用
+
+### 直接安装 `.deb` 包
+```bash
+sudo apt install -y ./DNA-linux-desktop-install.deb
+# 或
+sudo dpkg -i ./DNA-linux-desktop-install.deb && sudo apt-get install -f -y
+
+# 终端任意路径启动
+DNA
+```
+
+### 从源码构建与打包
+依赖环境（Ubuntu / Debian x86_64）：
+```bash
+sudo apt-get update
+sudo apt-get install -y \
+  dotnet-sdk-10.0 python3 python3-protobuf python3-httpx python3-zstd \
+  brotli zstd e2fsprogs erofs-utils f2fs-tools android-sdk-libsparse-utils \
+  dpkg-deb zip unzip fonts-wqy-microhei
+```
+
+一键发布并生成 `DNA-linux-desktop-install.deb`：
+```bash
+bash packaging/build_deb.sh
+```
+
+本地调试运行：
+```bash
+dotnet run --project src/DnaLinuxDesktop/DnaLinuxDesktop.csproj -c Release
+```
+
+---
+
+## 自动化测试
+
+```bash
+# 端到端功能与安装版测试（9 大项）
+python3 tests/run_e2e_tests.py
+
+# C# 服务与 ViewModel 单元测试
+dotnet run --project tests/DnaServiceTests/DnaServiceTests.csproj
+```
+
+---
+
+## 文档
+
+- 开发架构与逆向分析文档：[docs/DEVELOPMENT.md](docs/DEVELOPMENT.md)
+- 插件配置与开发指南：[docs/PLUGIN_GUIDE.md](docs/PLUGIN_GUIDE.md)
