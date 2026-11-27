@@ -1,5 +1,6 @@
 using System.Collections.ObjectModel;
 using System.ComponentModel;
+using Avalonia.Threading;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using DnaLinuxDesktop.Models;
@@ -17,6 +18,8 @@ public partial class FileManagerViewModel : ObservableObject
     private List<string> _clipboardPaths = new();
     private bool _clipboardIsCut;
     private bool _suppressMasterCheckbox;
+    private CancellationTokenSource? _searchCts;
+    private string _renameTargetPath = string.Empty;
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(RelativeBreadcrumb))]
@@ -24,6 +27,9 @@ public partial class FileManagerViewModel : ObservableObject
     private string _currentPath = AppPaths.ProjectsRootDir;
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(CanOpenSelectedAsFile))]
+    [NotifyPropertyChangedFor(nameof(CanOpenSelectedDirectory))]
+    [NotifyPropertyChangedFor(nameof(HasSingleTarget))]
     private FileEntry? _selectedEntry;
 
     [ObservableProperty]
@@ -42,6 +48,13 @@ public partial class FileManagerViewModel : ObservableObject
     [ObservableProperty]
     private string _statusMessage = string.Empty;
 
+    // Search state
+    [ObservableProperty] private string _searchQuery = string.Empty;
+    [ObservableProperty] private bool _searchRecursive = true;
+    [ObservableProperty] private bool _isSearchActive;
+    [ObservableProperty] private bool _isSearching;
+    [ObservableProperty] private string _searchSummary = string.Empty;
+
     // Inline popups
     [ObservableProperty] private bool _isSymlinkDialogOpen;
     [ObservableProperty] private string _symlinkLinkName = string.Empty;
@@ -50,11 +63,18 @@ public partial class FileManagerViewModel : ObservableObject
     [ObservableProperty] private bool _isNewFolderDialogOpen;
     [ObservableProperty] private string _newFolderName = string.Empty;
 
+    [ObservableProperty] private bool _isRenameDialogOpen;
+    [ObservableProperty] private string _renameNewName = string.Empty;
+
     [ObservableProperty] private bool _isDeleteConfirmOpen;
     [ObservableProperty] private string _deleteConfirmText = string.Empty;
 
     public bool CanGoUp => !Path.GetFullPath(CurrentPath).TrimEnd('/')
         .Equals(FileManagerService.Instance.RootDir.TrimEnd('/'), StringComparison.Ordinal);
+
+    public bool CanOpenSelectedAsFile => GetPrimaryEntry() is { IsDirectory: false };
+    public bool CanOpenSelectedDirectory => GetPrimaryEntry() is { IsDirectory: true };
+    public bool HasSingleTarget => GetPrimaryEntry() != null;
 
     public string SelectionSummary => SelectedCount > 0
         ? $"已选 {SelectedCount} / 共 {Entries.Count} 项"
@@ -76,6 +96,8 @@ public partial class FileManagerViewModel : ObservableObject
 
     public event Action? FileSystemChanged;
     public event Action? SelectionSyncRequested;
+    public event Action<string>? OpenFileAsTextRequested;
+    public event Action<string>? OpenFileAsArchiveRequested;
 
     partial void OnIsAllSelectedChanged(bool value)
     {
@@ -94,28 +116,58 @@ public partial class FileManagerViewModel : ObservableObject
 
     public void NavigateTo(string path)
     {
+        CancelOngoingSearch();
+        IsSearchActive = false;
+        SearchSummary = string.Empty;
+        SearchQuery = string.Empty;
         CurrentPath = FileManagerService.Instance.ClampToRoot(path);
         Refresh();
+    }
+
+    private void CancelOngoingSearch()
+    {
+        _searchCts?.Cancel();
+        _searchCts?.Dispose();
+        _searchCts = null;
+        IsSearching = false;
+    }
+
+    private void PopulateEntries(IEnumerable<FileEntry> list)
+    {
+        foreach (var old in Entries)
+            old.PropertyChanged -= OnEntryPropertyChanged;
+
+        Entries.Clear();
+        foreach (var item in list)
+        {
+            item.PropertyChanged += OnEntryPropertyChanged;
+            Entries.Add(item);
+        }
+        UpdateSelectionStats();
+        OnPropertyChanged(nameof(SelectionSummary));
+        NotifyTargetFlagsChanged();
+    }
+
+    private void NotifyTargetFlagsChanged()
+    {
+        OnPropertyChanged(nameof(CanOpenSelectedAsFile));
+        OnPropertyChanged(nameof(CanOpenSelectedDirectory));
+        OnPropertyChanged(nameof(HasSingleTarget));
     }
 
     [RelayCommand]
     public void Refresh()
     {
         StatusMessage = string.Empty;
+        if (IsSearchActive && !string.IsNullOrWhiteSpace(SearchQuery))
+        {
+            _ = ExecuteSearchAsync();
+            return;
+        }
         try
         {
-            foreach (var old in Entries)
-                old.PropertyChanged -= OnEntryPropertyChanged;
-
             var list = FileManagerService.Instance.ListEntries(CurrentPath);
-            Entries.Clear();
-            foreach (var item in list)
-            {
-                item.PropertyChanged += OnEntryPropertyChanged;
-                Entries.Add(item);
-            }
-            UpdateSelectionStats();
-            OnPropertyChanged(nameof(SelectionSummary));
+            PopulateEntries(list);
         }
         catch (Exception ex)
         {
@@ -124,11 +176,73 @@ public partial class FileManagerViewModel : ObservableObject
         }
     }
 
+    [RelayCommand]
+    public async Task ExecuteSearchAsync()
+    {
+        StatusMessage = string.Empty;
+        var q = (SearchQuery ?? string.Empty).Trim();
+        if (string.IsNullOrEmpty(q))
+        {
+            ClearSearch();
+            return;
+        }
+
+        CancelOngoingSearch();
+        var cts = new CancellationTokenSource();
+        _searchCts = cts;
+        var ct = cts.Token;
+
+        IsSearchActive = true;
+        IsSearching = true;
+        SearchSummary = $"正在搜索 \"{q}\"...";
+
+        var baseDir = CurrentPath;
+        var recursive = SearchRecursive;
+
+        try
+        {
+            var (results, truncated) = await Task.Run(
+                () => FileManagerService.Instance.SearchEntries(baseDir, q, recursive, ct),
+                ct);
+
+            if (ct.IsCancellationRequested) return;
+
+            PopulateEntries(results);
+            SearchSummary = truncated
+                ? $"搜索 \"{q}\"：显示前 {results.Count} 项（结果已截断）"
+                : $"搜索 \"{q}\"：找到 {results.Count} 项";
+        }
+        catch (OperationCanceledException)
+        {
+        }
+        catch (Exception ex)
+        {
+            StatusMessage = ex.Message;
+            TerminalLogService.Instance.Error($"搜索失败: {ex.Message}");
+        }
+        finally
+        {
+            if (_searchCts == cts)
+                IsSearching = false;
+        }
+    }
+
+    [RelayCommand]
+    public void ClearSearch()
+    {
+        CancelOngoingSearch();
+        SearchQuery = string.Empty;
+        IsSearchActive = false;
+        SearchSummary = string.Empty;
+        Refresh();
+    }
+
     private void OnEntryPropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
         if (e.PropertyName == nameof(FileEntry.IsSelected))
         {
             UpdateSelectionStats();
+            NotifyTargetFlagsChanged();
         }
     }
 
@@ -187,12 +301,81 @@ public partial class FileManagerViewModel : ObservableObject
             NavigateTo(entry.FullPath);
     }
 
+    public FileEntry? GetPrimaryEntry()
+    {
+        if (SelectedEntry != null) return SelectedEntry;
+        return Entries.FirstOrDefault(e => e.IsSelected);
+    }
+
     public List<FileEntry> GetTargetedEntries()
     {
         var checkedItems = Entries.Where(e => e.IsSelected).ToList();
         if (checkedItems.Count > 0) return checkedItems;
         if (SelectedEntry != null) return new List<FileEntry> { SelectedEntry };
         return new List<FileEntry>();
+    }
+
+    [RelayCommand]
+    private void OpenSelectedDirectory()
+    {
+        var target = GetPrimaryEntry();
+        if (target is { IsDirectory: true })
+            NavigateTo(target.FullPath);
+    }
+
+    [RelayCommand]
+    private void LocateSelectedParent()
+    {
+        var target = GetPrimaryEntry();
+        if (target == null) return;
+        var parent = Path.GetDirectoryName(target.FullPath);
+        if (!string.IsNullOrEmpty(parent))
+            NavigateTo(parent);
+    }
+
+    [RelayCommand]
+    private void OpenSelectedAsText()
+    {
+        StatusMessage = string.Empty;
+        var target = GetPrimaryEntry();
+        if (target == null)
+        {
+            StatusMessage = "请先选择一个文件";
+            return;
+        }
+        if (target.IsDirectory)
+        {
+            StatusMessage = "不能以文本方式打开文件夹";
+            return;
+        }
+        OpenFileAsTextRequested?.Invoke(target.FullPath);
+    }
+
+    [RelayCommand]
+    private void OpenSelectedAsArchive()
+    {
+        StatusMessage = string.Empty;
+        var target = GetPrimaryEntry();
+        if (target == null)
+        {
+            StatusMessage = "请先选择一个文件";
+            return;
+        }
+        if (target.IsDirectory)
+        {
+            StatusMessage = "不能以压缩包方式打开文件夹";
+            return;
+        }
+        OpenFileAsArchiveRequested?.Invoke(target.FullPath);
+    }
+
+    public void NotifyExternalModification()
+    {
+        Dispatcher.UIThread.Post(() =>
+        {
+            Refresh();
+            FileSystemChanged?.Invoke();
+        });
     }
 
     [RelayCommand]
@@ -258,6 +441,46 @@ public partial class FileManagerViewModel : ObservableObject
         _clipboardPaths.Clear();
         HasClipboard = false;
         ClipboardBanner = string.Empty;
+    }
+
+    [RelayCommand]
+    private void OpenRenameDialog()
+    {
+        StatusMessage = string.Empty;
+        var target = GetPrimaryEntry();
+        if (target == null)
+        {
+            StatusMessage = "请先选择要重命名的文件或文件夹";
+            return;
+        }
+        _renameTargetPath = target.FullPath;
+        RenameNewName = target.Name;
+        IsRenameDialogOpen = true;
+    }
+
+    [RelayCommand]
+    private void CancelRenameDialog() => IsRenameDialogOpen = false;
+
+    [RelayCommand]
+    private void ConfirmRename()
+    {
+        if (string.IsNullOrEmpty(_renameTargetPath))
+        {
+            IsRenameDialogOpen = false;
+            return;
+        }
+        try
+        {
+            FileManagerService.Instance.RenameEntry(_renameTargetPath, RenameNewName);
+            IsRenameDialogOpen = false;
+            Refresh();
+            FileSystemChanged?.Invoke();
+        }
+        catch (Exception ex)
+        {
+            StatusMessage = ex.Message;
+            TerminalLogService.Instance.Error($"重命名失败: {ex.Message}");
+        }
     }
 
     [RelayCommand]

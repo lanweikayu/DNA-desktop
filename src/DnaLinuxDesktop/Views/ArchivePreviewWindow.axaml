@@ -1,0 +1,166 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:vm="using:DnaLinuxDesktop.ViewModels"
+        xmlns:svc="using:DnaLinuxDesktop.Services"
+        x:Class="DnaLinuxDesktop.Views.ArchivePreviewWindow"
+        x:DataType="vm:ArchivePreviewViewModel"
+        Title="{Binding WindowTitle}"
+        Width="960"
+        Height="640"
+        MinWidth="680"
+        MinHeight="460"
+        SystemDecorations="None"
+        WindowStartupLocation="CenterOwner"
+        Background="{DynamicResource AppBackgroundBrush}">
+
+  <Border x:Name="WindowFrameBorder"
+          BorderBrush="{DynamicResource WindowBorderBrush}"
+          BorderThickness="1"
+          Background="{DynamicResource AppBackgroundBrush}">
+    <Grid>
+      <Grid RowDefinitions="34,Auto,Auto,Auto,*,Auto">
+        <!-- Custom Title Bar -->
+        <Border Grid.Row="0"
+                Background="{DynamicResource TitleBarBgBrush}"
+                BorderBrush="{DynamicResource DividerBrush}"
+                BorderThickness="0,0,0,1"
+                PointerPressed="OnTitleBarPointerPressed"
+                DoubleTapped="OnTitleBarDoubleTapped">
+          <Grid ColumnDefinitions="*,Auto">
+            <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="8" Margin="12,0,0,0" VerticalAlignment="Center" IsHitTestVisible="False">
+              <PathIcon Data="{StaticResource IconFolderOpen}" Width="14" Height="14" Foreground="#A78BFA" />
+              <TextBlock Text="{Binding WindowTitle}" FontSize="12.5" FontWeight="SemiBold"
+                         Foreground="{DynamicResource TitleBarFgBrush}"
+                         TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+              <Border Background="{DynamicResource AccentPrimaryBrush}" CornerRadius="4" Padding="6,1"
+                      IsVisible="{Binding FormatLabel, Converter={x:Static StringConverters.IsNotNullOrEmpty}}">
+                <TextBlock Text="{Binding FormatLabel}" FontSize="10.5" FontWeight="SemiBold" Foreground="#FFFFFF" />
+              </Border>
+            </StackPanel>
+            <StackPanel Grid.Column="1" Orientation="Horizontal">
+              <Button Classes="caption-btn" Height="34" Click="OnMinimizeClick" ToolTip.Tip="最小化">
+                <Path Data="M 0,5 L 10,5" Stroke="{Binding $parent[Button].Foreground}" StrokeThickness="1.2" Width="10" Height="10" />
+              </Button>
+              <Button Classes="caption-btn" Height="34" Click="OnMaximizeRestoreClick" ToolTip.Tip="最大化 / 还原">
+                <Path Data="M 0.5,0.5 H 9.5 V 9.5 H 0.5 Z" Stroke="{Binding $parent[Button].Foreground}" StrokeThickness="1.2" Width="10" Height="10" />
+              </Button>
+              <Button Classes="caption-btn close" Height="34" Click="OnCloseClick" ToolTip.Tip="关闭">
+                <Path Data="M 1,1 L 9,9 M 9,1 L 1,9" Stroke="{Binding $parent[Button].Foreground}" StrokeThickness="1.3" Width="10" Height="10" />
+              </Button>
+            </StackPanel>
+          </Grid>
+        </Border>
+
+        <!-- Path + Search + Actions Toolbar -->
+        <Border Grid.Row="1" Padding="12,8"
+                Background="{DynamicResource PanelBackgroundBrush}"
+                BorderBrush="{DynamicResource DividerBrush}" BorderThickness="0,0,0,1">
+          <Grid ColumnDefinitions="Auto,Auto,*,Auto,Auto,Auto">
+            <Button Grid.Column="0" Content="根目录" Command="{Binding GoToRootCommand}" Classes="tool-btn" Margin="0,0,4,0" />
+            <Button Grid.Column="1" Content="上级" Command="{Binding GoUpCommand}" IsEnabled="{Binding CanGoUp}" Classes="tool-btn" Margin="0,0,10,0" />
+            <TextBlock Grid.Column="2" Text="{Binding InternalPathDisplay}"
+                       FontSize="14" FontWeight="SemiBold" FontFamily="monospace"
+                       Foreground="{DynamicResource AccentPrimaryBrush}"
+                       TextTrimming="PrefixCharacterEllipsis" VerticalAlignment="Center" />
+            <Button Grid.Column="3" Content="以文本打开" Command="{Binding OpenSelectedAsTextCommand}" Classes="tool-btn" Margin="8,0,4,0" />
+            <Button Grid.Column="4" Content="提取选中" Command="{Binding ExtractSelectedCommand}" Classes="tool-btn" Margin="0,0,4,0" />
+            <Button Grid.Column="5" Content="全部解压" Command="{Binding ExtractAllCommand}" Classes="primary-btn" Padding="12,5" FontSize="12" />
+          </Grid>
+        </Border>
+
+        <!-- Search Bar inside Archive -->
+        <Border Grid.Row="2" Padding="12,6"
+                Background="{DynamicResource SurfaceSubtleBrush}"
+                BorderBrush="{DynamicResource DividerBrush}" BorderThickness="0,0,0,1">
+          <Grid ColumnDefinitions="*,Auto,Auto,Auto">
+            <TextBox Grid.Column="0" Text="{Binding SearchQuery}" Watermark="筛选包内文件名或路径（如 AndroidManifest.xml、.so、.json）..."
+                     FontSize="12.5" Padding="8,5" />
+            <Button Grid.Column="1" Content="清除" Command="{Binding ClearSearchCommand}" IsVisible="{Binding IsSearching}" Classes="tool-btn" Margin="6,0,0,0" />
+            <Button Grid.Column="2" Content="全选" Command="{Binding SelectAllCommand}" Classes="tool-btn" Margin="8,0,4,0" />
+            <Button Grid.Column="3" Content="取消" Command="{Binding ClearSelectionCommand}" Classes="tool-btn" />
+          </Grid>
+        </Border>
+
+        <!-- Column Headers -->
+        <Border Grid.Row="3" Padding="12,6"
+                Background="{DynamicResource SurfaceSubtleBrush}"
+                BorderBrush="{DynamicResource DividerBrush}" BorderThickness="0,0,0,1">
+          <Grid ColumnDefinitions="32,*,90,90,105,120">
+            <TextBlock Grid.Column="1" Text="名称" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource MutedTextBrush}" />
+            <TextBlock Grid.Column="2" Text="原始大小" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource MutedTextBrush}" HorizontalAlignment="Right" Margin="0,0,10,0" />
+            <TextBlock Grid.Column="3" Text="压缩大小" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource MutedTextBrush}" HorizontalAlignment="Right" Margin="0,0,10,0" />
+            <TextBlock Grid.Column="4" Text="方式" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource MutedTextBrush}" />
+            <TextBlock Grid.Column="5" Text="修改时间" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource MutedTextBrush}" />
+          </Grid>
+        </Border>
+
+        <!-- Archive Entry List -->
+        <Grid Grid.Row="4">
+          <ListBox x:Name="ArchiveListBox"
+                   IsVisible="{Binding !HasLoadError}"
+                   ItemsSource="{Binding VisibleEntries}"
+                   SelectedItem="{Binding SelectedEntry}"
+                   DoubleTapped="OnEntryDoubleTapped"
+                   Background="Transparent"
+                   BorderThickness="0"
+                   Padding="4">
+            <ListBox.ContextMenu>
+              <ContextMenu>
+                <MenuItem Header="以文本打开 / 编辑" Command="{Binding OpenSelectedAsTextCommand}" />
+                <MenuItem Header="提取选中项到当前目录" Command="{Binding ExtractSelectedCommand}" />
+              </ContextMenu>
+            </ListBox.ContextMenu>
+            <ListBox.ItemTemplate>
+              <DataTemplate x:DataType="svc:ArchiveEntryItem">
+                <Grid ColumnDefinitions="32,*,90,90,105,120" Margin="0,2">
+                  <CheckBox Grid.Column="0" IsChecked="{Binding IsSelected}" VerticalAlignment="Center" />
+                  <Grid Grid.Column="1" ColumnDefinitions="Auto,*" VerticalAlignment="Center" Margin="0,0,8,0">
+                    <PathIcon Grid.Column="0" Data="{Binding IconData}" Foreground="{Binding IconBrush}"
+                              Width="15" Height="15" Margin="0,0,8,0" VerticalAlignment="Center" />
+                    <TextBlock Grid.Column="1" Text="{Binding Name}" FontSize="13.5" Classes.dir="{Binding IsDirectory}"
+                               TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding FullPath}" VerticalAlignment="Center" />
+                  </Grid>
+                  <TextBlock Grid.Column="2" Text="{Binding SizeDisplay}" FontSize="12" Foreground="{DynamicResource MutedTextBrush}"
+                             HorizontalAlignment="Right" Margin="0,0,10,0" VerticalAlignment="Center" />
+                  <TextBlock Grid.Column="3" Text="{Binding CompressedSizeDisplay}" FontSize="12" Foreground="{DynamicResource MutedTextBrush}"
+                             HorizontalAlignment="Right" Margin="0,0,10,0" VerticalAlignment="Center" />
+                  <TextBlock Grid.Column="4" Text="{Binding MethodDisplay}" FontSize="11.5" Foreground="{DynamicResource MutedTextBrush}"
+                             VerticalAlignment="Center" />
+                  <TextBlock Grid.Column="5" Text="{Binding ModifiedDisplay}" FontSize="11.5" Foreground="{DynamicResource MutedTextBrush}"
+                             VerticalAlignment="Center" />
+                </Grid>
+              </DataTemplate>
+            </ListBox.ItemTemplate>
+          </ListBox>
+
+          <Border IsVisible="{Binding HasLoadError}" Padding="28">
+            <TextBlock Text="{Binding LoadError}" Foreground="#F87171" FontSize="14"
+                       HorizontalAlignment="Center" VerticalAlignment="Center" TextWrapping="Wrap" />
+          </Border>
+        </Grid>
+
+        <!-- Footer Status -->
+        <Border Grid.Row="5" Padding="12,6"
+                Background="{DynamicResource PanelBackgroundBrush}"
+                BorderBrush="{DynamicResource DividerBrush}" BorderThickness="0,1,0,0">
+          <Grid ColumnDefinitions="*,Auto">
+            <TextBlock Grid.Column="0" Text="{Binding StatusNotice}" FontSize="12" Foreground="{DynamicResource AccentPrimaryBrush}" VerticalAlignment="Center" />
+            <TextBlock Grid.Column="1" Text="{Binding SummaryText}" FontSize="12" Foreground="{DynamicResource MutedTextBrush}" VerticalAlignment="Center" />
+          </Grid>
+        </Border>
+      </Grid>
+
+      <!-- Resize Handles -->
+      <Grid x:Name="ResizeHandlesLayer" ZIndex="100">
+        <Border VerticalAlignment="Top" Height="4" Margin="10,0,136,0" Background="Transparent" Cursor="TopSide" Tag="North" PointerPressed="OnResizePointerPressed" />
+        <Border VerticalAlignment="Bottom" Height="5" Margin="10,0,10,0" Background="Transparent" Cursor="BottomSide" Tag="South" PointerPressed="OnResizePointerPressed" />
+        <Border HorizontalAlignment="Left" Width="5" Margin="0,10,0,10" Background="Transparent" Cursor="LeftSide" Tag="West" PointerPressed="OnResizePointerPressed" />
+        <Border HorizontalAlignment="Right" Width="5" Margin="0,34,0,10" Background="Transparent" Cursor="RightSide" Tag="East" PointerPressed="OnResizePointerPressed" />
+        <Border HorizontalAlignment="Left" VerticalAlignment="Top" Width="10" Height="10" Background="Transparent" Cursor="TopLeftCorner" Tag="NorthWest" PointerPressed="OnResizePointerPressed" />
+        <Border HorizontalAlignment="Right" VerticalAlignment="Top" Width="6" Height="6" Background="Transparent" Cursor="TopRightCorner" Tag="NorthEast" PointerPressed="OnResizePointerPressed" />
+        <Border HorizontalAlignment="Left" VerticalAlignment="Bottom" Width="10" Height="10" Background="Transparent" Cursor="BottomLeftCorner" Tag="SouthWest" PointerPressed="OnResizePointerPressed" />
+        <Border HorizontalAlignment="Right" VerticalAlignment="Bottom" Width="10" Height="10" Background="Transparent" Cursor="BottomRightCorner" Tag="SouthEast" PointerPressed="OnResizePointerPressed" />
+      </Grid>
+    </Grid>
+  </Border>
+</Window>

@@ -6,7 +6,7 @@
              x:DataType="vm:FileManagerViewModel">
 
   <Grid Background="{DynamicResource PanelBackgroundBrush}">
-    <Grid RowDefinitions="Auto,Auto,Auto,Auto,Auto,*,Auto">
+    <Grid RowDefinitions="Auto,Auto,Auto,Auto,Auto,Auto,Auto,*,Auto">
       <!-- Header -->
       <Border Grid.Row="0" Padding="12,10"
               BorderBrush="{DynamicResource DividerBrush}" BorderThickness="0,0,0,1">
@@ -46,6 +46,7 @@
 
           <Button Content="{Binding L[FmImport]}" Click="OnImportFilesClick" Classes="tool-btn" Margin="0,0,4,4" />
           <Button Content="{Binding L[FmNewFolder]}" Command="{Binding OpenNewFolderDialogCommand}" Classes="tool-btn" Margin="0,0,4,4" />
+          <Button Content="{Binding L[FmRename]}" Command="{Binding OpenRenameDialogCommand}" Classes="tool-btn" Margin="0,0,4,4" />
           <Button Content="{Binding L[FmCopy]}" Command="{Binding CopySelectedCommand}" Classes="tool-btn" Margin="0,0,4,4" />
           <Button Content="{Binding L[FmMove]}" Command="{Binding MoveSelectedCommand}" Classes="tool-btn" Margin="0,0,4,4" />
           <Button Content="{Binding L[FmPaste]}" Command="{Binding PasteClipboardCommand}" IsEnabled="{Binding HasClipboard}" Classes="tool-btn" Margin="0,0,4,4" />
@@ -54,8 +55,39 @@
         </WrapPanel>
       </Border>
 
+      <!-- File Search Bar -->
+      <Border Grid.Row="3" Padding="8,6"
+              Background="{DynamicResource PanelBackgroundBrush}"
+              BorderBrush="{DynamicResource DividerBrush}" BorderThickness="0,0,0,1">
+        <Grid ColumnDefinitions="*,Auto,Auto,Auto">
+          <TextBox Grid.Column="0" x:Name="SearchBox"
+                   Text="{Binding SearchQuery}"
+                   Watermark="{Binding L[FmSearchPlaceholder]}"
+                   FontSize="12.5" Padding="8,5"
+                   KeyDown="OnSearchBoxKeyDown" />
+          <CheckBox Grid.Column="1" IsChecked="{Binding SearchRecursive}" Margin="8,0,6,0" VerticalAlignment="Center">
+            <TextBlock Text="{Binding L[FmSearchRecursive]}" FontSize="12" />
+          </CheckBox>
+          <Button Grid.Column="2" Content="{Binding L[FmSearch]}" Command="{Binding ExecuteSearchCommand}" Classes="tool-btn" Margin="0,0,4,0" />
+          <Button Grid.Column="3" Content="{Binding L[FmClearSearch]}" Command="{Binding ClearSearchCommand}"
+                  IsVisible="{Binding IsSearchActive}" Classes="tool-btn" />
+        </Grid>
+      </Border>
+
+      <!-- Search Active Banner -->
+      <Border Grid.Row="4" IsVisible="{Binding IsSearchActive}"
+              Background="{DynamicResource SurfaceSubtleBrush}"
+              BorderBrush="{DynamicResource DividerBrush}" BorderThickness="0,0,0,1"
+              Padding="10,5">
+        <Grid ColumnDefinitions="*,Auto">
+          <TextBlock Text="{Binding SearchSummary}" Foreground="{DynamicResource AccentPrimaryBrush}" FontSize="12" VerticalAlignment="Center" />
+          <Button Grid.Column="1" Content="{Binding L[FmClearSearch]}" Command="{Binding ClearSearchCommand}"
+                  Classes="tool-btn" Padding="8,2" FontSize="11" />
+        </Grid>
+      </Border>
+
       <!-- Clipboard Status Banner -->
-      <Border Grid.Row="3" IsVisible="{Binding HasClipboard}"
+      <Border Grid.Row="5" IsVisible="{Binding HasClipboard}"
               Background="#1E3A8A" Padding="10,6">
         <Grid ColumnDefinitions="*,Auto">
           <TextBlock Text="{Binding ClipboardBanner}" Foreground="#EFF6FF" FontSize="12.5" VerticalAlignment="Center" />
@@ -65,7 +97,7 @@
       </Border>
 
       <!-- Column Header with Master Select-All Checkbox -->
-      <Border Grid.Row="4" Padding="10,7"
+      <Border Grid.Row="6" Padding="10,7"
               Background="{DynamicResource SurfaceSubtleBrush}"
               BorderBrush="{DynamicResource DividerBrush}" BorderThickness="0,0,0,1">
         <Grid ColumnDefinitions="34,*,62,78,120">
@@ -77,17 +109,38 @@
         </Grid>
       </Border>
 
-      <!-- Multi-Select File List (Supports Checkboxes + Ctrl/Shift Click) -->
-      <ListBox Grid.Row="5"
+      <!-- Multi-Select File List with Right-Click Context Menu -->
+      <ListBox Grid.Row="7"
                x:Name="FileListBox"
                ItemsSource="{Binding Entries}"
                SelectedItem="{Binding SelectedEntry}"
                SelectionMode="Multiple"
                SelectionChanged="OnFileSelectionChanged"
                DoubleTapped="OnEntryDoubleTapped"
+               KeyDown="OnFileListKeyDown"
                Background="Transparent"
                BorderThickness="0"
                Padding="2">
+        <ListBox.ContextMenu>
+          <ContextMenu>
+            <MenuItem Header="{Binding L[FmOpenDir]}" Command="{Binding OpenSelectedDirectoryCommand}"
+                      IsVisible="{Binding CanOpenSelectedDirectory}" />
+            <MenuItem Header="{Binding L[FmOpenText]}" Command="{Binding OpenSelectedAsTextCommand}"
+                      IsVisible="{Binding CanOpenSelectedAsFile}" />
+            <MenuItem Header="{Binding L[FmOpenArchive]}" Command="{Binding OpenSelectedAsArchiveCommand}"
+                      IsVisible="{Binding CanOpenSelectedAsFile}" />
+            <MenuItem Header="{Binding L[FmLocateParent]}" Command="{Binding LocateSelectedParentCommand}"
+                      IsVisible="{Binding IsSearchActive}" />
+            <Separator IsVisible="{Binding HasSingleTarget}" />
+            <MenuItem Header="{Binding L[FmRename]}" Command="{Binding OpenRenameDialogCommand}"
+                      IsEnabled="{Binding HasSingleTarget}" />
+            <MenuItem Header="{Binding L[FmCopy]}" Command="{Binding CopySelectedCommand}" />
+            <MenuItem Header="{Binding L[FmMove]}" Command="{Binding MoveSelectedCommand}" />
+            <MenuItem Header="{Binding L[FmSymlink]}" Command="{Binding OpenSymlinkDialogCommand}" />
+            <Separator />
+            <MenuItem Header="{Binding L[FmDelete]}" Command="{Binding PromptDeleteCommand}" />
+          </ContextMenu>
+        </ListBox.ContextMenu>
         <ListBox.ItemTemplate>
           <DataTemplate x:DataType="models:FileEntry">
             <Grid ColumnDefinitions="34,*,62,78,120" Margin="0,3">
@@ -95,8 +148,14 @@
               <Grid Grid.Column="1" ColumnDefinitions="Auto,*" VerticalAlignment="Center" Margin="0,0,6,0">
                 <PathIcon Grid.Column="0" Data="{Binding IconData}" Foreground="{Binding IconBrush}"
                           Width="16" Height="16" Margin="0,0,9,0" VerticalAlignment="Center" />
-                <TextBlock Grid.Column="1" Text="{Binding DisplayName}" FontSize="14.5" Classes.dir="{Binding IsDirectory}"
-                           TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding DisplayName}" VerticalAlignment="Center" />
+                <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="1">
+                  <TextBlock Text="{Binding DisplayName}" FontSize="14.5" Classes.dir="{Binding IsDirectory}"
+                             TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding FullPath}" />
+                  <TextBlock Text="{Binding RelativeLocation}" FontSize="11"
+                             Foreground="{DynamicResource MutedTextBrush}"
+                             TextTrimming="CharacterEllipsis"
+                             IsVisible="{Binding HasRelativeLocation}" />
+                </StackPanel>
               </Grid>
               <TextBlock Grid.Column="2" Text="{Binding TypeDisplay}" FontSize="12"
                          Foreground="{DynamicResource MutedTextBrush}" VerticalAlignment="Center" />
@@ -111,7 +170,7 @@
       </ListBox>
 
       <!-- Status Bar -->
-      <Border Grid.Row="6" Padding="10,6"
+      <Border Grid.Row="8" Padding="10,6"
               BorderBrush="{DynamicResource DividerBrush}" BorderThickness="0,1,0,0"
               Background="{DynamicResource SurfaceSubtleBrush}">
         <Grid ColumnDefinitions="*,Auto">
@@ -121,6 +180,27 @@
         </Grid>
       </Border>
     </Grid>
+
+    <!-- Inline Modal: Rename File or Folder -->
+    <Border Classes="modal-backdrop"
+            Classes.open="{Binding IsRenameDialogOpen}"
+            Background="{DynamicResource ModalOverlayBrush}"
+            ZIndex="20">
+      <Border Classes="modal-card"
+              Background="{DynamicResource PanelBackgroundBrush}" BorderBrush="{DynamicResource CardBorderBrush}"
+              BorderThickness="1" CornerRadius="10" Width="380" Padding="18"
+              HorizontalAlignment="Center" VerticalAlignment="Center">
+        <StackPanel Spacing="10">
+          <TextBlock Text="{Binding L[FmRename]}" FontSize="16" FontWeight="Bold" />
+          <TextBlock Text="{Binding L[FmRenamePrompt]}" FontSize="12" Foreground="{DynamicResource MutedTextBrush}" />
+          <TextBox x:Name="RenameTextBox" Text="{Binding RenameNewName}" KeyDown="OnRenameBoxKeyDown" />
+          <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Spacing="8" Margin="0,6,0,0">
+            <Button Content="{Binding L[Cancel]}" Command="{Binding CancelRenameDialogCommand}" Padding="12,6" CornerRadius="6" />
+            <Button Content="{Binding L[Confirm]}" Command="{Binding ConfirmRenameCommand}" Classes="primary-btn" Padding="14,6" />
+          </StackPanel>
+        </StackPanel>
+      </Border>
+    </Border>
 
     <!-- Inline Modal: Create Symlink -->
     <Border Classes="modal-backdrop"

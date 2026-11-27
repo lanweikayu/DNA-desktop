@@ -38,6 +38,7 @@ public partial class FileEntry : ObservableObject
 
     public string Name { get; set; } = string.Empty;
     public string FullPath { get; set; } = string.Empty;
+    public string RelativeLocation { get; set; } = string.Empty;
     public bool IsDirectory { get; set; }
     public bool IsSymlink { get; set; }
     public string SymlinkTarget { get; set; } = string.Empty;
@@ -46,6 +47,9 @@ public partial class FileEntry : ObservableObject
     public string TypeDisplay { get; set; } = string.Empty;
     public string ModifiedDisplay { get; set; } = string.Empty;
     public FileIconKind IconKind { get; set; } = FileIconKind.File;
+
+    public bool CanOpenAsFile => !IsDirectory;
+    public bool HasRelativeLocation => !string.IsNullOrEmpty(RelativeLocation);
 
     public StreamGeometry IconData => IconKind switch
     {

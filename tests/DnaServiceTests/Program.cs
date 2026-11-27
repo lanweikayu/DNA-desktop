@@ -57,7 +57,65 @@ var fmSvc = FileManagerService.Instance;
 Assert(!fmSvc.IsInsideRoot("/etc"), "Must reject paths outside ~/DNA");
 fmSvc.CreateSymlink(inpDir, "a_link", "a.txt");
 Assert(fmSvc.ListEntries(inpDir).Any(e => e.Name == "a_link" && e.IsSymlink && e.SymlinkTarget == "a.txt"), "Symlink failed");
-Console.WriteLine("  [OK] FileManager multi-select (SelectAll/Invert/Batch Copy & Delete) + symlink + sandbox verified");
+
+// Rename file & folder check
+fmSvc.RenameEntry(Path.Combine(inpDir, "a.txt"), "renamed_a.prop");
+Assert(File.Exists(Path.Combine(inpDir, "renamed_a.prop")) && !File.Exists(Path.Combine(inpDir, "a.txt")), "File rename failed");
+var subDir = Path.Combine(inpDir, "sub_folder");
+Directory.CreateDirectory(subDir);
+File.WriteAllText(Path.Combine(subDir, "build.prop"), "ro.product.model=DNA\nro.debuggable=0\nro.product.brand=DNA\n");
+fmSvc.RenameEntry(subDir, "sub_renamed");
+Assert(Directory.Exists(Path.Combine(inpDir, "sub_renamed")) && !Directory.Exists(subDir), "Folder rename failed");
+
+// Recursive file search check
+var (searchHits, trunc) = fmSvc.SearchEntries(path1!, "build.prop", recursive: true);
+Assert(!trunc && searchHits.Count == 1 && searchHits[0].Name == "build.prop" && searchHits[0].RelativeLocation.Contains("sub_renamed"), "Recursive search failed");
+var (wildHits, _) = fmSvc.SearchEntries(inpDir, "*.prop", recursive: true);
+Assert(wildHits.Count == 2, $"Wildcard search expected 2 .prop files, got {wildHits.Count}");
+
+// TextEditorViewModel: any-suffix open, find, replace current, replace all, paste-replace, save LF
+var propPath = Path.Combine(inpDir, "sub_renamed", "build.prop");
+var edVm = new TextEditorViewModel(propPath);
+Assert(!edVm.HasLoadError && !edVm.IsDirty && edVm.LineEndingDisplay == "LF", "TextEditor load failed");
+edVm.SearchText = "DNA";
+Assert(edVm.MatchSummary.Contains("2"), $"Expected 2 matches, got {edVm.MatchSummary}");
+edVm.ReplaceText = "DNA_LINUX";
+edVm.ReplaceAllCommand.Execute(null);
+Assert(edVm.IsDirty && edVm.Content.Contains("ro.product.model=DNA_LINUX") && edVm.Content.Contains("ro.product.brand=DNA_LINUX"), "ReplaceAll failed");
+Assert(edVm.SaveDocument() && !edVm.IsDirty, "TextEditor save failed");
+Assert(File.ReadAllText(propPath).Contains("ro.product.model=DNA_LINUX"), "Saved text missing on disk");
+
+// ArchivePreviewService: any-suffix ZIP/APK/JAR preview, virtual dirs, search, read/save text entry, extract
+var fakeApkPath = Path.Combine(inpDir, "custom_no_zip_ext.dat_archive");
+using (var fs = File.Create(fakeApkPath))
+using (var zip = new System.IO.Compression.ZipArchive(fs, System.IO.Compression.ZipArchiveMode.Create))
+{
+    var mf = zip.CreateEntry("META-INF/MANIFEST.MF");
+    using (var writer = new StreamWriter(mf.Open())) writer.Write("Manifest-Version: 1.0\nCreated-By: DNA\n");
+    var cfg = zip.CreateEntry("assets/config.json");
+    using (var writer = new StreamWriter(cfg.Open())) writer.Write("{\"mode\":\"test\"}\n");
+}
+var arcDoc = ArchivePreviewService.Instance.LoadArchive(fakeApkPath);
+Assert(arcDoc.Format == ArchiveFormatKind.Zip && arcDoc.FileCount == 2, "Archive load (arbitrary suffix) failed");
+var rootKids = ArchivePreviewService.Instance.GetChildren(arcDoc, "");
+Assert(rootKids.Count == 2 && rootKids.All(k => k.IsDirectory), "Archive virtual folder synthesis failed");
+var arcHits = ArchivePreviewService.Instance.SearchEntries(arcDoc, "config.json");
+Assert(arcHits.Count == 1 && arcHits[0].FullPath == "assets/config.json", "Archive internal search failed");
+
+// Edit & save JSON inside the arbitrary-suffix ZIP archive via TextEditorViewModel
+var arcEd = new TextEditorViewModel(arcDoc, "assets/config.json");
+Assert(arcEd.Content.Contains("\"mode\":\"test\""), "Archive entry text read failed");
+arcEd.SearchText = "test";
+arcEd.ReplaceText = "prod";
+arcEd.ReplaceCurrentCommand.Execute(null);
+Assert(arcEd.SaveDocument(), "Archive entry save-back failed");
+var updatedBytes = ArchivePreviewService.Instance.ReadEntryBytes(arcDoc, "assets/config.json");
+Assert(System.Text.Encoding.UTF8.GetString(updatedBytes).Contains("\"mode\":\"prod\""), "Archive save-back not persisted");
+
+// Extract archive entries cleanly into out/
+int extCnt = ArchivePreviewService.Instance.ExtractEntries(arcDoc, new[] { "META-INF" }, outDir);
+Assert(extCnt == 1 && File.Exists(Path.Combine(outDir, "META-INF", "MANIFEST.MF")), "Archive extract failed");
+Console.WriteLine("  [OK] FileManager multi-select, symlink, sandbox, rename, recursive search, TextEditor, and ArchivePreview verified");
 
 // 3. TerminalLogService high-throughput burst test + semantic green/red classification
 Assert(TerminalLogService.ClassifyLine("> 分解完成: /home/zhangweihan/DNA/DNA_1/decomp/system") == DnaLinuxDesktop.Models.TerminalLogLevel.Success, "Success line should classify as Success (green)");

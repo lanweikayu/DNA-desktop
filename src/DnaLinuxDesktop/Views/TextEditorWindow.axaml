@@ -1,0 +1,184 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:vm="using:DnaLinuxDesktop.ViewModels"
+        x:Class="DnaLinuxDesktop.Views.TextEditorWindow"
+        x:DataType="vm:TextEditorViewModel"
+        Title="{Binding WindowTitle}"
+        Width="980"
+        Height="680"
+        MinWidth="680"
+        MinHeight="460"
+        SystemDecorations="None"
+        WindowStartupLocation="CenterOwner"
+        Background="{DynamicResource AppBackgroundBrush}">
+
+  <Border x:Name="WindowFrameBorder"
+          BorderBrush="{DynamicResource WindowBorderBrush}"
+          BorderThickness="1"
+          Background="{DynamicResource AppBackgroundBrush}">
+    <Grid>
+      <Grid RowDefinitions="34,Auto,Auto,Auto,*,Auto">
+        <!-- Custom Theme-Matched Title Bar -->
+        <Border Grid.Row="0"
+                Background="{DynamicResource TitleBarBgBrush}"
+                BorderBrush="{DynamicResource DividerBrush}"
+                BorderThickness="0,0,0,1"
+                PointerPressed="OnTitleBarPointerPressed"
+                DoubleTapped="OnTitleBarDoubleTapped">
+          <Grid ColumnDefinitions="*,Auto">
+            <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="8" Margin="12,0,0,0" VerticalAlignment="Center" IsHitTestVisible="False">
+              <PathIcon Data="{StaticResource IconFile}" Width="14" Height="14" Foreground="#60A5FA" />
+              <TextBlock Text="{Binding WindowTitle}" FontSize="12.5" FontWeight="SemiBold"
+                         Foreground="{DynamicResource TitleBarFgBrush}"
+                         TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+            </StackPanel>
+            <StackPanel Grid.Column="1" Orientation="Horizontal">
+              <Button Classes="caption-btn" Height="34" Click="OnMinimizeClick" ToolTip.Tip="最小化">
+                <Path Data="M 0,5 L 10,5" Stroke="{Binding $parent[Button].Foreground}" StrokeThickness="1.2" Width="10" Height="10" />
+              </Button>
+              <Button Classes="caption-btn" Height="34" Click="OnMaximizeRestoreClick" ToolTip.Tip="最大化 / 还原">
+                <Path Data="M 0.5,0.5 H 9.5 V 9.5 H 0.5 Z" Stroke="{Binding $parent[Button].Foreground}" StrokeThickness="1.2" Width="10" Height="10" />
+              </Button>
+              <Button Classes="caption-btn close" Height="34" Click="OnRequestCloseClick" ToolTip.Tip="关闭">
+                <Path Data="M 1,1 L 9,9 M 9,1 L 1,9" Stroke="{Binding $parent[Button].Foreground}" StrokeThickness="1.3" Width="10" Height="10" />
+              </Button>
+            </StackPanel>
+          </Grid>
+        </Border>
+
+        <!-- Main Editor Toolbar -->
+        <Border Grid.Row="1" Padding="10,7"
+                Background="{DynamicResource PanelBackgroundBrush}"
+                BorderBrush="{DynamicResource DividerBrush}" BorderThickness="0,0,0,1">
+          <WrapPanel>
+            <Button Content="保存 (Ctrl+S)" Command="{Binding SaveCommand}" IsEnabled="{Binding CanSave}"
+                    Classes="primary-btn" Padding="12,5" FontSize="12" Margin="0,0,8,0" />
+            <Button Content="撤销" Click="OnUndoClick" Classes="tool-btn" Margin="0,0,4,0" />
+            <Button Content="重做" Click="OnRedoClick" Classes="tool-btn" Margin="0,0,8,0" />
+            <Button Content="复制" Click="OnCopyClick" Classes="tool-btn" Margin="0,0,4,0" />
+            <Button Content="粘贴" Click="OnPasteClick" IsEnabled="{Binding !IsReadOnly}" Classes="tool-btn" Margin="0,0,4,0" />
+            <Button Content="粘贴替换" Click="OnPasteReplaceClick" IsEnabled="{Binding !IsReadOnly}" Classes="tool-btn"
+                    ToolTip.Tip="用剪贴板内容替换当前选中文本（或当前查找到的匹配项）" Margin="0,0,8,0" />
+            <Button Content="查找 / 替换" Command="{Binding ToggleFindBarCommand}" Classes="tool-btn" Margin="0,0,10,0" />
+            <CheckBox IsChecked="{Binding WordWrap}" VerticalAlignment="Center" Margin="0,0,6,0">
+              <TextBlock Text="自动换行" FontSize="12" />
+            </CheckBox>
+          </WrapPanel>
+        </Border>
+
+        <!-- Find & Replace Panel -->
+        <Border Grid.Row="2" Padding="10,8"
+                IsVisible="{Binding IsFindBarVisible}"
+                Background="{DynamicResource SurfaceSubtleBrush}"
+                BorderBrush="{DynamicResource DividerBrush}" BorderThickness="0,0,0,1">
+          <StackPanel Spacing="6">
+            <Grid ColumnDefinitions="62,*,Auto,Auto,Auto,Auto">
+              <TextBlock Grid.Column="0" Text="查找:" FontSize="12" VerticalAlignment="Center" Foreground="{DynamicResource MutedTextBrush}" />
+              <TextBox Grid.Column="1" x:Name="FindBox" Text="{Binding SearchText}" Watermark="输入要查找的文本..."
+                       FontSize="12.5" Padding="8,5" KeyDown="OnFindBoxKeyDown" />
+              <CheckBox Grid.Column="2" IsChecked="{Binding MatchCase}" Margin="8,0" VerticalAlignment="Center">
+                <TextBlock Text="区分大小写" FontSize="12" />
+              </CheckBox>
+              <Button Grid.Column="3" Content="上一个" Command="{Binding FindPreviousCommand}" Classes="tool-btn" Margin="0,0,4,0" />
+              <Button Grid.Column="4" Content="下一个" Command="{Binding FindNextCommand}" Classes="tool-btn" Margin="0,0,8,0" />
+              <TextBlock Grid.Column="5" Text="{Binding MatchSummary}" FontSize="12" MinWidth="78"
+                         Foreground="{DynamicResource AccentPrimaryBrush}" VerticalAlignment="Center" />
+            </Grid>
+
+            <Grid ColumnDefinitions="62,*,Auto,Auto,Auto" IsVisible="{Binding !IsReadOnly}">
+              <TextBlock Grid.Column="0" Text="替换为:" FontSize="12" VerticalAlignment="Center" Foreground="{DynamicResource MutedTextBrush}" />
+              <TextBox Grid.Column="1" x:Name="ReplaceBox" Text="{Binding ReplaceText}" Watermark="输入替换文本或从剪贴板填入..."
+                       FontSize="12.5" Padding="8,5" />
+              <Button Grid.Column="2" Content="剪贴板填入" Click="OnPasteToReplaceClick" Classes="tool-btn" Margin="8,0,4,0" />
+              <Button Grid.Column="3" Content="替换当前" Command="{Binding ReplaceCurrentCommand}" Classes="tool-btn" Margin="0,0,4,0" />
+              <Button Grid.Column="4" Content="全部替换" Command="{Binding ReplaceAllCommand}" Classes="tool-btn" />
+            </Grid>
+          </StackPanel>
+        </Border>
+
+        <!-- Binary / ReadOnly Warning Banner -->
+        <Border Grid.Row="3" Padding="10,6" Background="#78350F" IsVisible="{Binding HasBinaryWarning}">
+          <TextBlock Text="检测到该文件包含二进制空字节，仅建议查阅，直接保存可能破坏原二进制结构。"
+                     Foreground="#FEF3C7" FontSize="12" />
+        </Border>
+
+        <!-- Editor Body -->
+        <Grid Grid.Row="4">
+          <TextBox x:Name="EditorTextBox"
+                   IsVisible="{Binding !HasLoadError}"
+                   Text="{Binding Content}"
+                   IsReadOnly="{Binding IsReadOnly}"
+                   AcceptsReturn="True"
+                   AcceptsTab="True"
+                   TextWrapping="Wrap"
+                   FontFamily="JetBrains Mono, DejaVu Sans Mono, Ubuntu Mono, Liberation Mono, Noto Sans Mono CJK SC, Droid Sans Fallback, monospace"
+                   FontSize="13.5"
+                   Padding="12,10"
+                   BorderThickness="0"
+                   CornerRadius="0"
+                   Background="{DynamicResource TerminalBgBrush}"
+                   Foreground="{DynamicResource TerminalOutputBrush}"
+                   ScrollViewer.HorizontalScrollBarVisibility="Auto"
+                   ScrollViewer.VerticalScrollBarVisibility="Auto" />
+
+          <Border IsVisible="{Binding HasLoadError}" Padding="28">
+            <TextBlock Text="{Binding LoadError}" Foreground="#F87171" FontSize="14"
+                       HorizontalAlignment="Center" VerticalAlignment="Center" TextWrapping="Wrap" />
+          </Border>
+        </Grid>
+
+        <!-- Status Bar -->
+        <Border Grid.Row="5" Padding="12,6"
+                Background="{DynamicResource PanelBackgroundBrush}"
+                BorderBrush="{DynamicResource DividerBrush}" BorderThickness="0,1,0,0">
+          <Grid ColumnDefinitions="*,Auto,Auto,Auto,Auto">
+            <TextBlock Grid.Column="0" Text="{Binding StatusNotice}" FontSize="12"
+                       Foreground="{DynamicResource AccentPrimaryBrush}" VerticalAlignment="Center" />
+            <TextBlock Grid.Column="1" Text="{Binding CaretInfo}" FontSize="12"
+                       Foreground="{DynamicResource MutedTextBrush}" Margin="12,0" VerticalAlignment="Center" />
+            <TextBlock Grid.Column="2" Text="{Binding StatsDisplay}" FontSize="12"
+                       Foreground="{DynamicResource MutedTextBrush}" Margin="0,0,12,0" VerticalAlignment="Center" />
+            <Button Grid.Column="3" Content="{Binding LineEndingDisplay}" Command="{Binding ToggleLineEndingCommand}"
+                    IsEnabled="{Binding CanSave}" Classes="tool-btn" Padding="7,2" FontSize="11" Margin="0,0,10,0"
+                    ToolTip.Tip="点击切换 LF / CRLF 换行符" />
+            <TextBlock Grid.Column="4" Text="UTF-8" FontSize="12"
+                       Foreground="{DynamicResource MutedTextBrush}" VerticalAlignment="Center" />
+          </Grid>
+        </Border>
+      </Grid>
+
+      <!-- Unsaved Changes Modal -->
+      <Border Classes="modal-backdrop"
+              Classes.open="{Binding IsUnsavedConfirmOpen}"
+              Background="{DynamicResource ModalOverlayBrush}"
+              ZIndex="60">
+        <Border Classes="modal-card"
+                Background="{DynamicResource PanelBackgroundBrush}" BorderBrush="{DynamicResource CardBorderBrush}"
+                BorderThickness="1" CornerRadius="10" Width="380" Padding="20"
+                HorizontalAlignment="Center" VerticalAlignment="Center">
+          <StackPanel Spacing="12">
+            <TextBlock Text="有未保存的修改" FontSize="16" FontWeight="Bold" />
+            <TextBlock Text="关闭前是否保存当前文本修改？" FontSize="13" Foreground="{DynamicResource MutedTextBrush}" />
+            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Spacing="8" Margin="0,6,0,0">
+              <Button Content="取消" Click="OnCancelCloseClick" Padding="12,6" CornerRadius="6" />
+              <Button Content="不保存" Click="OnDiscardAndCloseClick" Classes="danger-btn" Padding="12,6" />
+              <Button Content="保存并关闭" Click="OnSaveAndCloseClick" Classes="primary-btn" Padding="14,6" />
+            </StackPanel>
+          </StackPanel>
+        </Border>
+      </Border>
+
+      <!-- Resize Handles -->
+      <Grid x:Name="ResizeHandlesLayer" ZIndex="100">
+        <Border VerticalAlignment="Top" Height="4" Margin="10,0,136,0" Background="Transparent" Cursor="TopSide" Tag="North" PointerPressed="OnResizePointerPressed" />
+        <Border VerticalAlignment="Bottom" Height="5" Margin="10,0,10,0" Background="Transparent" Cursor="BottomSide" Tag="South" PointerPressed="OnResizePointerPressed" />
+        <Border HorizontalAlignment="Left" Width="5" Margin="0,10,0,10" Background="Transparent" Cursor="LeftSide" Tag="West" PointerPressed="OnResizePointerPressed" />
+        <Border HorizontalAlignment="Right" Width="5" Margin="0,34,0,10" Background="Transparent" Cursor="RightSide" Tag="East" PointerPressed="OnResizePointerPressed" />
+        <Border HorizontalAlignment="Left" VerticalAlignment="Top" Width="10" Height="10" Background="Transparent" Cursor="TopLeftCorner" Tag="NorthWest" PointerPressed="OnResizePointerPressed" />
+        <Border HorizontalAlignment="Right" VerticalAlignment="Top" Width="6" Height="6" Background="Transparent" Cursor="TopRightCorner" Tag="NorthEast" PointerPressed="OnResizePointerPressed" />
+        <Border HorizontalAlignment="Left" VerticalAlignment="Bottom" Width="10" Height="10" Background="Transparent" Cursor="BottomLeftCorner" Tag="SouthWest" PointerPressed="OnResizePointerPressed" />
+        <Border HorizontalAlignment="Right" VerticalAlignment="Bottom" Width="10" Height="10" Background="Transparent" Cursor="BottomRightCorner" Tag="SouthEast" PointerPressed="OnResizePointerPressed" />
+      </Grid>
+    </Grid>
+  </Border>
+</Window>

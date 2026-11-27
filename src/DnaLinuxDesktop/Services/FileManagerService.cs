@@ -70,6 +70,165 @@ public class FileManagerService
             .ToList();
     }
 
+    public (List<FileEntry> Results, bool Truncated) SearchEntries(
+        string baseDir,
+        string query,
+        bool recursive,
+        CancellationToken ct = default,
+        int maxResults = 2000)
+    {
+        var safeBase = ClampToRoot(baseDir);
+        var trimmed = (query ?? string.Empty).Trim();
+        if (string.IsNullOrEmpty(trimmed))
+            return (ListEntries(safeBase), false);
+
+        var results = new List<FileEntry>();
+        bool truncated = false;
+        bool useWildcard = trimmed.Contains('*') || trimmed.Contains('?');
+        System.Text.RegularExpressions.Regex? regex = null;
+        if (useWildcard)
+        {
+            var pattern = "^" + System.Text.RegularExpressions.Regex.Escape(trimmed)
+                .Replace("\\*", ".*")
+                .Replace("\\?", ".") + "$";
+            regex = new System.Text.RegularExpressions.Regex(pattern, System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+        }
+
+        bool IsMatch(string name) => regex != null
+            ? regex.IsMatch(name)
+            : name.Contains(trimmed, StringComparison.OrdinalIgnoreCase);
+
+        var queue = new Queue<string>();
+        queue.Enqueue(safeBase);
+
+        while (queue.Count > 0)
+        {
+            ct.ThrowIfCancellationRequested();
+            var dir = queue.Dequeue();
+            IEnumerable<string> entries;
+            try
+            {
+                entries = Directory.EnumerateFileSystemEntries(dir);
+            }
+            catch
+            {
+                continue;
+            }
+
+            foreach (var entryPath in entries)
+            {
+                ct.ThrowIfCancellationRequested();
+                var name = Path.GetFileName(entryPath);
+                FileSystemInfo fsi;
+                try
+                {
+                    fsi = Directory.Exists(entryPath)
+                        ? (FileSystemInfo)new DirectoryInfo(entryPath)
+                        : new FileInfo(entryPath);
+                }
+                catch
+                {
+                    continue;
+                }
+
+                bool isSymlink = fsi.LinkTarget != null;
+                bool isDir = !isSymlink && Directory.Exists(entryPath);
+
+                if (IsMatch(name))
+                {
+                    if (results.Count >= maxResults)
+                    {
+                        truncated = true;
+                        break;
+                    }
+
+                    long sizeBytes = 0;
+                    if (!isDir && !isSymlink)
+                    {
+                        try { sizeBytes = new FileInfo(entryPath).Length; } catch { }
+                    }
+
+                    var relParent = Path.GetRelativePath(safeBase, dir);
+                    if (relParent == ".") relParent = string.Empty;
+
+                    results.Add(new FileEntry
+                    {
+                        Name = name,
+                        FullPath = entryPath,
+                        RelativeLocation = relParent,
+                        IsDirectory = isDir,
+                        IsSymlink = isSymlink,
+                        SymlinkTarget = fsi.LinkTarget ?? string.Empty,
+                        SizeBytes = sizeBytes,
+                        SizeDisplay = isDir ? "-" : (isSymlink ? "Link" : FormatBytes(sizeBytes)),
+                        TypeDisplay = isSymlink ? "软链接" : (isDir ? "文件夹" : GetExtensionType(name)),
+                        ModifiedDisplay = fsi.LastWriteTime.ToString("yyyy-MM-dd HH:mm"),
+                        IconKind = isSymlink ? FileIconKind.Symlink : (isDir ? FileIconKind.Folder : GetFileIconKind(name))
+                    });
+                }
+
+                if (recursive && isDir)
+                {
+                    queue.Enqueue(entryPath);
+                }
+            }
+
+            if (truncated) break;
+        }
+
+        var ordered = results
+            .OrderByDescending(r => r.IsDirectory)
+            .ThenBy(r => r.Name, StringComparer.OrdinalIgnoreCase)
+            .ThenBy(r => r.RelativeLocation, StringComparer.OrdinalIgnoreCase)
+            .ToList();
+        return (ordered, truncated);
+    }
+
+    public string RenameEntry(string sourcePath, string newName)
+    {
+        var fullSrc = Path.GetFullPath(sourcePath);
+        if (!IsInsideRoot(fullSrc) || fullSrc.Equals(RootDir, StringComparison.Ordinal))
+            throw new UnauthorizedAccessException("源路径不可重命名");
+
+        var trimmed = (newName ?? string.Empty).Trim();
+        if (string.IsNullOrEmpty(trimmed) || trimmed == "." || trimmed == ".." || trimmed.Contains('/') || trimmed.Contains('\\'))
+            throw new ArgumentException("无效的名称");
+
+        var parentDir = Path.GetDirectoryName(fullSrc) ?? RootDir;
+        var dest = Path.Combine(parentDir, trimmed);
+        if (!IsInsideRoot(dest))
+            throw new UnauthorizedAccessException("目标路径超出总工程目录范围");
+
+        if (fullSrc.Equals(Path.GetFullPath(dest), StringComparison.Ordinal))
+            return dest;
+
+        if (File.Exists(dest) || Directory.Exists(dest) || new FileInfo(dest).LinkTarget != null)
+            throw new IOException($"已存在同名文件或目录: {trimmed}");
+
+        var srcInfo = Directory.Exists(fullSrc) ? (FileSystemInfo)new DirectoryInfo(fullSrc) : new FileInfo(fullSrc);
+        if (srcInfo.LinkTarget != null)
+        {
+            File.CreateSymbolicLink(dest, srcInfo.LinkTarget);
+            if (Directory.Exists(fullSrc)) Directory.Delete(fullSrc, false);
+            else File.Delete(fullSrc);
+        }
+        else if (Directory.Exists(fullSrc))
+        {
+            Directory.Move(fullSrc, dest);
+        }
+        else if (File.Exists(fullSrc))
+        {
+            File.Move(fullSrc, dest);
+        }
+        else
+        {
+            throw new FileNotFoundException("原文件或目录不存在", fullSrc);
+        }
+
+        TerminalLogService.Instance.Success($"[文件管理] 已重命名: {Path.GetFileName(fullSrc)} -> {trimmed}");
+        return dest;
+    }
+
     public void CreateDirectory(string parentDir, string folderName)
     {
         var safeParent = ClampToRoot(parentDir);
@@ -246,10 +405,15 @@ public class FileManagerService
     {
         var lower = name.ToLowerInvariant();
         if (lower.EndsWith(".img")) return FileIconKind.Image;
-        if (lower.EndsWith(".br") || lower.EndsWith(".zst") || lower.EndsWith(".zstd") || lower.EndsWith(".zip")) return FileIconKind.Archive;
+        if (lower.EndsWith(".br") || lower.EndsWith(".zst") || lower.EndsWith(".zstd") || lower.EndsWith(".zip")
+            || lower.EndsWith(".apk") || lower.EndsWith(".jar") || lower.EndsWith(".apex")
+            || lower.EndsWith(".tar") || lower.EndsWith(".gz") || lower.EndsWith(".tgz") || lower.EndsWith(".xz"))
+            return FileIconKind.Archive;
         if (lower.EndsWith(".dat") || lower.EndsWith(".bin")) return FileIconKind.Binary;
         if (lower.EndsWith(".sh") || lower.EndsWith(".py")) return FileIconKind.Script;
-        if (lower.EndsWith("_fs_config") || lower.EndsWith("_file_contexts") || lower.EndsWith(".json") || lower.EndsWith(".xml")) return FileIconKind.Config;
+        if (lower.EndsWith("_fs_config") || lower.EndsWith("_file_contexts") || lower.EndsWith(".json")
+            || lower.EndsWith(".xml") || lower.EndsWith(".prop") || lower.EndsWith(".conf") || lower.EndsWith(".rc"))
+            return FileIconKind.Config;
         return FileIconKind.File;
     }
 }
