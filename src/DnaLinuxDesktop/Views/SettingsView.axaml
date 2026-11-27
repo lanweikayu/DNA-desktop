@@ -29,117 +29,143 @@
                   Padding="0"
                   HorizontalScrollBarVisibility="Disabled"
                   VerticalScrollBarVisibility="Auto">
-      <Border Padding="28,22,28,56" Background="Transparent">
-        <StackPanel Spacing="20" MaxWidth="720" HorizontalAlignment="Left">
-        <!-- Section 1: Appearance & Language -->
-        <Border Background="{DynamicResource CardBackgroundBrush}"
-                BorderBrush="{DynamicResource CardBorderBrush}"
-                BorderThickness="1" CornerRadius="10" Padding="20">
-          <StackPanel Spacing="14">
-            <TextBlock Text="{Binding L[AppearanceSection]}" FontSize="16" FontWeight="SemiBold" />
+      <Border Padding="24,20,24,36" Background="Transparent" HorizontalAlignment="Stretch">
+        <Grid ColumnDefinitions="*,18,*" RowDefinitions="Auto,18,Auto" HorizontalAlignment="Stretch">
+          <!-- Left Column: Appearance & Language + Editor -->
+          <Grid Grid.Row="0" Grid.Column="0" RowDefinitions="Auto,18,*">
+            <!-- Section 1: Appearance & Language -->
+            <Border Grid.Row="0"
+                    Background="{DynamicResource CardBackgroundBrush}"
+                    BorderBrush="{DynamicResource CardBorderBrush}"
+                    BorderThickness="1" CornerRadius="10" Padding="20">
+              <StackPanel Spacing="14">
+                <TextBlock Text="{Binding L[AppearanceSection]}" FontSize="16" FontWeight="SemiBold" />
 
-            <Grid ColumnDefinitions="220,*">
-              <TextBlock Text="{Binding L[ThemeLabel]}" VerticalAlignment="Center" />
-              <ComboBox Grid.Column="1" ItemsSource="{Binding ThemeOptions}"
-                        SelectedItem="{Binding SelectedTheme}" Width="220" />
-            </Grid>
+                <Grid ColumnDefinitions="150,*">
+                  <TextBlock Text="{Binding L[ThemeLabel]}" VerticalAlignment="Center" Margin="0,0,10,0" />
+                  <ComboBox Grid.Column="1" ItemsSource="{Binding ThemeOptions}"
+                            SelectedItem="{Binding SelectedTheme}" HorizontalAlignment="Stretch" />
+                </Grid>
 
-            <Grid ColumnDefinitions="220,*">
-              <TextBlock Text="{Binding L[LanguageLabel]}" VerticalAlignment="Center" />
-              <ComboBox Grid.Column="1" ItemsSource="{Binding LanguageOptions}"
-                        SelectedItem="{Binding SelectedLanguage}" Width="220" />
-            </Grid>
+                <Grid ColumnDefinitions="150,*">
+                  <TextBlock Text="{Binding L[LanguageLabel]}" VerticalAlignment="Center" Margin="0,0,10,0" />
+                  <ComboBox Grid.Column="1" ItemsSource="{Binding LanguageOptions}"
+                            SelectedItem="{Binding SelectedLanguage}" HorizontalAlignment="Stretch" />
+                </Grid>
 
-            <Grid ColumnDefinitions="220,*,44">
-              <TextBlock Text="{Binding L[TerminalFontSizeLabel]}" VerticalAlignment="Center" />
-              <Slider Grid.Column="1" Minimum="10" Maximum="20" TickFrequency="1" IsSnapToTickEnabled="True"
-                      Value="{Binding TerminalFontSize}" VerticalAlignment="Center" />
-              <TextBlock Grid.Column="2" Text="{Binding TerminalFontSize, StringFormat='{}{0:0}px'}"
-                         VerticalAlignment="Center" HorizontalAlignment="Right" />
-            </Grid>
-          </StackPanel>
-        </Border>
+                <Grid ColumnDefinitions="150,*,48">
+                  <TextBlock Text="{Binding L[TerminalFontSizeLabel]}" VerticalAlignment="Center" Margin="0,0,10,0" />
+                  <Slider Grid.Column="1" Minimum="10" Maximum="20" TickFrequency="1" IsSnapToTickEnabled="True"
+                          Value="{Binding TerminalFontSize}" VerticalAlignment="Center" />
+                  <TextBlock Grid.Column="2" Text="{Binding TerminalFontSize, StringFormat='{}{0:0}px'}"
+                             VerticalAlignment="Center" HorizontalAlignment="Right" />
+                </Grid>
+              </StackPanel>
+            </Border>
 
-        <!-- Section 2: Default Packing Params -->
-        <Border Background="{DynamicResource CardBackgroundBrush}"
-                BorderBrush="{DynamicResource CardBorderBrush}"
-                BorderThickness="1" CornerRadius="10" Padding="20">
-          <StackPanel Spacing="14">
-            <TextBlock Text="{Binding L[DefaultsSection]}" FontSize="16" FontWeight="SemiBold" />
+            <!-- Section 3: Editor -->
+            <Border Grid.Row="2"
+                    Background="{DynamicResource CardBackgroundBrush}"
+                    BorderBrush="{DynamicResource CardBorderBrush}"
+                    BorderThickness="1" CornerRadius="10" Padding="20"
+                    VerticalAlignment="Stretch">
+              <StackPanel Spacing="14">
+                <TextBlock Text="{Binding L[EditorSection]}" FontSize="16" FontWeight="SemiBold" />
+                <Grid ColumnDefinitions="*,Auto">
+                  <TextBlock Text="{Binding L[CreateTextBackupLabel]}"
+                             VerticalAlignment="Center"
+                             TextWrapping="Wrap"
+                             Margin="0,0,12,0" />
+                  <ToggleSwitch Grid.Column="1"
+                                IsChecked="{Binding CreateTextBackup}"
+                                OnContent="" OffContent=""
+                                HorizontalAlignment="Right"
+                                VerticalAlignment="Center" />
+                </Grid>
+              </StackPanel>
+            </Border>
+          </Grid>
 
-            <Grid ColumnDefinitions="220,*,44">
-              <TextBlock Text="{Binding L[DefaultBrLevelLabel]}" VerticalAlignment="Center" />
-              <Slider Grid.Column="1" Minimum="1" Maximum="7" TickFrequency="1" IsSnapToTickEnabled="True"
-                      Value="{Binding DefaultBrLevel}" VerticalAlignment="Center" />
-              <TextBlock Grid.Column="2" Text="{Binding DefaultBrLevel}"
-                         VerticalAlignment="Center" HorizontalAlignment="Right" />
-            </Grid>
+          <!-- Right Column: Section 2: Default Packing Params -->
+          <Border Grid.Row="0" Grid.Column="2"
+                  Background="{DynamicResource CardBackgroundBrush}"
+                  BorderBrush="{DynamicResource CardBorderBrush}"
+                  BorderThickness="1" CornerRadius="10" Padding="20"
+                  VerticalAlignment="Stretch">
+            <StackPanel Spacing="14">
+              <TextBlock Text="{Binding L[DefaultsSection]}" FontSize="16" FontWeight="SemiBold" />
 
-            <Grid ColumnDefinitions="220,*">
-              <TextBlock Text="{Binding L[DefaultErofsModeLabel]}" VerticalAlignment="Center" />
-              <ComboBox Grid.Column="1" ItemsSource="{Binding ErofsModeOptions}"
-                        SelectedItem="{Binding DefaultErofsMode}" Width="220" />
-            </Grid>
+              <Grid ColumnDefinitions="150,*,44">
+                <TextBlock Text="{Binding L[DefaultBrLevelLabel]}" VerticalAlignment="Center" Margin="0,0,10,0" />
+                <Slider Grid.Column="1" Minimum="1" Maximum="7" TickFrequency="1" IsSnapToTickEnabled="True"
+                        Value="{Binding DefaultBrLevel}" VerticalAlignment="Center" />
+                <TextBlock Grid.Column="2" Text="{Binding DefaultBrLevel}"
+                           VerticalAlignment="Center" HorizontalAlignment="Right" />
+              </Grid>
 
-            <Grid ColumnDefinitions="220,*,44">
-              <TextBlock Text="{Binding L[DefaultErofsLevelLabel]}" VerticalAlignment="Center" />
-              <Slider Grid.Column="1" Minimum="0" Maximum="9" TickFrequency="1" IsSnapToTickEnabled="True"
-                      Value="{Binding DefaultErofsLevel}" VerticalAlignment="Center" />
-              <TextBlock Grid.Column="2" Text="{Binding DefaultErofsLevel}"
-                         VerticalAlignment="Center" HorizontalAlignment="Right" />
-            </Grid>
+              <Grid ColumnDefinitions="150,*">
+                <TextBlock Text="{Binding L[DefaultErofsModeLabel]}" VerticalAlignment="Center" Margin="0,0,10,0" />
+                <ComboBox Grid.Column="1" ItemsSource="{Binding ErofsModeOptions}"
+                          SelectedItem="{Binding DefaultErofsMode}" HorizontalAlignment="Stretch" />
+              </Grid>
 
-            <Grid ColumnDefinitions="220,*,44">
-              <TextBlock Text="{Binding L[DefaultZstdLevelLabel]}" VerticalAlignment="Center" />
-              <Slider Grid.Column="1" Minimum="0" Maximum="19" TickFrequency="1" IsSnapToTickEnabled="True"
-                      Value="{Binding DefaultZstdLevel}" VerticalAlignment="Center" />
-              <TextBlock Grid.Column="2" Text="{Binding DefaultZstdLevel}"
-                         VerticalAlignment="Center" HorizontalAlignment="Right" />
-            </Grid>
+              <Grid ColumnDefinitions="150,*,44">
+                <TextBlock Text="{Binding L[DefaultErofsLevelLabel]}" VerticalAlignment="Center" Margin="0,0,10,0" />
+                <Slider Grid.Column="1" Minimum="0" Maximum="9" TickFrequency="1" IsSnapToTickEnabled="True"
+                        Value="{Binding DefaultErofsLevel}" VerticalAlignment="Center" />
+                <TextBlock Grid.Column="2" Text="{Binding DefaultErofsLevel}"
+                           VerticalAlignment="Center" HorizontalAlignment="Right" />
+              </Grid>
 
-            <Grid ColumnDefinitions="220,*">
-              <TextBlock Text="{Binding L[DefaultSuperGroupLabel]}" VerticalAlignment="Center" />
-              <TextBox Grid.Column="1" Text="{Binding DefaultSuperGroup}" Width="280" HorizontalAlignment="Left" />
-            </Grid>
+              <Grid ColumnDefinitions="150,*,44">
+                <TextBlock Text="{Binding L[DefaultZstdLevelLabel]}" VerticalAlignment="Center" Margin="0,0,10,0" />
+                <Slider Grid.Column="1" Minimum="0" Maximum="19" TickFrequency="1" IsSnapToTickEnabled="True"
+                        Value="{Binding DefaultZstdLevel}" VerticalAlignment="Center" />
+                <TextBlock Grid.Column="2" Text="{Binding DefaultZstdLevel}"
+                           VerticalAlignment="Center" HorizontalAlignment="Right" />
+              </Grid>
 
-            <Grid ColumnDefinitions="220,*">
-              <TextBlock Text="{Binding L[DefaultSuperSizeLabel]}" VerticalAlignment="Center" />
-              <NumericUpDown Grid.Column="1" Value="{Binding DefaultSuperSizeGb}" Minimum="0.1" Maximum="64"
-                             Increment="0.5" FormatString="0.0" AllowSpin="False" Width="180" HorizontalAlignment="Left" />
-            </Grid>
-          </StackPanel>
-        </Border>
+              <Grid ColumnDefinitions="150,*">
+                <TextBlock Text="{Binding L[DefaultSuperGroupLabel]}" VerticalAlignment="Center" Margin="0,0,10,0" />
+                <TextBox Grid.Column="1" Text="{Binding DefaultSuperGroup}" HorizontalAlignment="Stretch" />
+              </Grid>
 
-        <!-- Section 3: Editor -->
-        <Border Background="{DynamicResource CardBackgroundBrush}"
-                BorderBrush="{DynamicResource CardBorderBrush}"
-                BorderThickness="1" CornerRadius="10" Padding="20">
-          <StackPanel Spacing="12">
-            <TextBlock Text="{Binding L[EditorSection]}" FontSize="16" FontWeight="SemiBold" />
-            <Grid ColumnDefinitions="220,*">
-              <TextBlock Text="{Binding L[CreateTextBackupLabel]}" VerticalAlignment="Center" />
-              <ToggleSwitch Grid.Column="1" IsChecked="{Binding CreateTextBackup}" OnContent="" OffContent="" />
-            </Grid>
-          </StackPanel>
-        </Border>
+              <Grid ColumnDefinitions="150,*">
+                <TextBlock Text="{Binding L[DefaultSuperSizeLabel]}" VerticalAlignment="Center" Margin="0,0,10,0" />
+                <NumericUpDown Grid.Column="1" Value="{Binding DefaultSuperSizeGb}" Minimum="0.1" Maximum="64"
+                               Increment="0.5" FormatString="0.0" AllowSpin="False" HorizontalAlignment="Stretch" />
+              </Grid>
+            </StackPanel>
+          </Border>
 
-        <!-- Section 4: Paths -->
-        <Border Background="{DynamicResource CardBackgroundBrush}"
-                BorderBrush="{DynamicResource CardBorderBrush}"
-                BorderThickness="1" CornerRadius="10" Padding="20">
-          <StackPanel Spacing="10">
-            <TextBlock Text="{Binding L[PathsSection]}" FontSize="16" FontWeight="SemiBold" />
-            <Grid ColumnDefinitions="220,*">
-              <TextBlock Text="{Binding L[ProjectsRootLabel]}" Foreground="{DynamicResource MutedTextBrush}" />
-              <SelectableTextBlock Grid.Column="1" Text="{Binding ProjectsRootDir}" FontFamily="monospace" />
-            </Grid>
-            <Grid ColumnDefinitions="220,*">
-              <TextBlock Text="{Binding L[ConfigDirLabel]}" Foreground="{DynamicResource MutedTextBrush}" />
-              <SelectableTextBlock Grid.Column="1" Text="{Binding ConfigDir}" FontFamily="monospace" />
-            </Grid>
-          </StackPanel>
-        </Border>
-        </StackPanel>
+          <!-- Bottom Full-Width Row: Section 4: Paths -->
+          <Border Grid.Row="2" Grid.Column="0" Grid.ColumnSpan="3"
+                  Background="{DynamicResource CardBackgroundBrush}"
+                  BorderBrush="{DynamicResource CardBorderBrush}"
+                  BorderThickness="1" CornerRadius="10" Padding="20">
+            <StackPanel Spacing="14">
+              <TextBlock Text="{Binding L[PathsSection]}" FontSize="16" FontWeight="SemiBold" />
+              <Grid ColumnDefinitions="*,18,*">
+                <StackPanel Grid.Column="0" Spacing="6">
+                  <TextBlock Text="{Binding L[ProjectsRootLabel]}" FontSize="12.5" Foreground="{DynamicResource MutedTextBrush}" />
+                  <Border Background="{DynamicResource SurfaceSubtleBrush}"
+                          BorderBrush="{DynamicResource CardBorderBrush}"
+                          BorderThickness="1" CornerRadius="6" Padding="12,8">
+                    <SelectableTextBlock Text="{Binding ProjectsRootDir}" FontFamily="monospace" TextWrapping="Wrap" />
+                  </Border>
+                </StackPanel>
+                <StackPanel Grid.Column="2" Spacing="6">
+                  <TextBlock Text="{Binding L[ConfigDirLabel]}" FontSize="12.5" Foreground="{DynamicResource MutedTextBrush}" />
+                  <Border Background="{DynamicResource SurfaceSubtleBrush}"
+                          BorderBrush="{DynamicResource CardBorderBrush}"
+                          BorderThickness="1" CornerRadius="6" Padding="12,8">
+                    <SelectableTextBlock Text="{Binding ConfigDir}" FontFamily="monospace" TextWrapping="Wrap" />
+                  </Border>
+                </StackPanel>
+              </Grid>
+            </StackPanel>
+          </Border>
+        </Grid>
       </Border>
     </ScrollViewer>
   </Grid>
