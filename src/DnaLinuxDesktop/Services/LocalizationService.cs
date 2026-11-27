@@ -114,6 +114,7 @@ public class LocalizationService : INotifyPropertyChanged
         ["ZstdLevel"] = ("ZSTD 压缩等级", "ZSTD Level"),
         ["SuperType"] = ("分区类型", "Partition Type"),
         ["SuperSourceDir"] = ("合并路径", "Source Folder"),
+        ["SourceFolderLabel"] = ("来源目录", "Source Folder"),
         ["SuperSizeGb"] = ("总大小 (GB)", "Total Size (GB)"),
         ["SuperGroup"] = ("动态分区簇名", "Group Name"),
         ["ConvertTarget"] = ("转换类型", "Target"),

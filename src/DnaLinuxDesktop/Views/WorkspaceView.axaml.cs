@@ -36,6 +36,8 @@ public partial class WorkspaceView : UserControl
     {
         if (e.PropertyName == nameof(WorkspaceViewModel.SelectedAction) && _boundVm?.HasSelectedAction == true)
         {
+            if (ActionBodyScrollViewer != null)
+                ActionBodyScrollViewer.Offset = Vector.Zero;
             PlayActionDetailTransition();
         }
     }

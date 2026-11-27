@@ -279,7 +279,29 @@ def main():
         assert os.path.isfile(os.path.join(out_d, "p_erofs.new.dat"))
         run_cli("zst-img", "p_erofs.img", "--project", proj, "--level", "3")
         assert os.path.isfile(os.path.join(out_d, "p_erofs.img.zst"))
-        print("  [OK] All 4 format conversions verified.")
+        # Verify --source-dir out for img-simg (safe in-place sparse->raw), img-dat-br, and zst-img
+        run_cli("img-simg", "p_erofs.img", "--project", proj, "--source-dir", "out")
+        assert run_cli("gettype", os.path.join(out_d, "p_erofs.img")).strip() == "erofs"
+        run_cli("img-dat-br", "from_out_erofs.img", "--project", proj, "--type", "dat", "--source-dir", "out")
+        assert os.path.isfile(os.path.join(out_d, "from_out_erofs.new.dat"))
+        run_cli("zst-img", "from_out_erofs.img", "--project", proj, "--level", "3", "--source-dir", "out")
+        assert os.path.isfile(os.path.join(out_d, "from_out_erofs.img.zst"))
+
+        # Verify scan filters:
+        # - logical_in / logical_out (img-dat-br & repack super): excludes kernel (boot.img) and super.img
+        # - simg_in / simg_out (img-simg): includes super.img + logical partitions, excludes kernel (boot.img)
+        # - Verify super.img raw <-> sparse round-trip is byte-for-byte identical via img-simg!
+        log_in = [x["value"] for x in json.loads(run_cli("scan", proj, "logical_in"))]
+        assert "boot.img" not in log_in and "super.img" not in log_in and "p_ext4.img" in log_in, f"logical_in filter broken: {log_in}"
+        simg_in = [x["value"] for x in json.loads(run_cli("scan", proj, "simg_in"))]
+        assert "boot.img" not in simg_in and "super.img" in simg_in and "p_ext4.img" in simg_in, f"simg_in filter broken: {simg_in}"
+        super_raw_before = open(os.path.join(out_d, "super.img"), "rb").read()
+        run_cli("img-simg", "super.img", "--project", proj, "--source-dir", "out")
+        assert run_cli("gettype", os.path.join(out_d, "super.img")).strip() == "sparse/super"
+        run_cli("img-simg", "super.img", "--project", proj, "--source-dir", "out")
+        assert run_cli("gettype", os.path.join(out_d, "super.img")).strip() == "super"
+        assert open(os.path.join(out_d, "super.img"), "rb").read() == super_raw_before, "super.img raw<->sparse round-trip mismatch!"
+        print("  [OK] All 4 format conversions (input/out, candidate filters, super raw<->sparse round-trip) verified.")
 
         print("=== [7] Verify Payload Local ZIP & Cloud HTTP Range Extract (-> input) ===")
         d1 = b"X" * 4096

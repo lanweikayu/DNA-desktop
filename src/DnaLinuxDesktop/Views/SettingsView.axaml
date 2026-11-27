@@ -25,8 +25,12 @@
     </Border>
 
     <!-- Settings Body -->
-    <ScrollViewer Grid.Row="1" Padding="28,22">
-      <StackPanel Spacing="20" MaxWidth="720" HorizontalAlignment="Left">
+    <ScrollViewer Grid.Row="1"
+                  Padding="0"
+                  HorizontalScrollBarVisibility="Disabled"
+                  VerticalScrollBarVisibility="Auto">
+      <Border Padding="28,22,28,56" Background="Transparent">
+        <StackPanel Spacing="20" MaxWidth="720" HorizontalAlignment="Left">
         <!-- Section 1: Appearance & Language -->
         <Border Background="{DynamicResource CardBackgroundBrush}"
                 BorderBrush="{DynamicResource CardBorderBrush}"
@@ -101,7 +105,7 @@
             <Grid ColumnDefinitions="220,*">
               <TextBlock Text="{Binding L[DefaultSuperSizeLabel]}" VerticalAlignment="Center" />
               <NumericUpDown Grid.Column="1" Value="{Binding DefaultSuperSizeGb}" Minimum="0.1" Maximum="64"
-                             Increment="0.5" FormatString="0.0" Width="180" HorizontalAlignment="Left" />
+                             Increment="0.5" FormatString="0.0" AllowSpin="False" Width="180" HorizontalAlignment="Left" />
             </Grid>
           </StackPanel>
         </Border>
@@ -135,7 +139,8 @@
             </Grid>
           </StackPanel>
         </Border>
-      </StackPanel>
+        </StackPanel>
+      </Border>
     </ScrollViewer>
   </Grid>
 </UserControl>

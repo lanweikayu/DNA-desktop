@@ -112,6 +112,20 @@ def read_info_lines(info_path: str) -> List[str]:
         return [l.strip() for l in f.readlines() if l.strip()]
 
 
+def _is_logical_fs_display(display_type: str) -> bool:
+    """True for logical filesystem partitions (ext / erofs / f2fs, raw or sparse); excludes super / kernel / vbmeta."""
+    inner = display_type.split("/", 1)[1] if display_type.startswith("sparse/") else display_type
+    return inner in ("ext", "erofs", "f2fs")
+
+
+def _is_simg_convertible_display(display_type: str) -> bool:
+    """True for images supported by img2simg/simg2img (ext / erofs / f2fs / super, raw or sparse); excludes kernel / vbmeta / unknown."""
+    if display_type == "sparse":
+        return True
+    inner = display_type.split("/", 1)[1] if display_type.startswith("sparse/") else display_type
+    return inner in ("ext", "erofs", "f2fs", "super")
+
+
 def get_project_dirs(project_dir: str) -> Tuple[str, str, str, str]:
     """Return (input_dir, decomp_dir, out_dir, config_dir) and ensure they exist."""
     project_dir = os.path.abspath(project_dir)
@@ -635,8 +649,9 @@ def command_lpmake(
         if not os.path.isfile(img_path):
             raise FileNotFoundError(f"未发现镜像文件: {img_path}")
         itype = gettype_mod.gettype(img_path)
-        if itype not in ("sparse", "erofs", "ext", "f2fs"):
-            raise ValueError(f"不支持打包进 super.img 的格式: {os.path.basename(img_path)} <{itype}>")
+        disp_type = gettype_mod.gettype_display(img_path)
+        if not _is_logical_fs_display(disp_type):
+            raise ValueError(f"不支持打包进 super.img 的格式: {os.path.basename(img_path)} <{disp_type}>")
         if itype == "sparse":
             print(f"> 转换 Sparse 镜像为 Raw: {os.path.basename(img_path)}", flush=True)
             tmp_raw = img_path + ".raw"
@@ -732,46 +747,57 @@ def command_lpmake(
     return out_super
 
 
-def command_img_simg(files: List[str], project_dir: str, delete_src: bool = False) -> None:
-    """Exact DNA-Android img_ov_simg.sh logic: reads from DNA_xx/input, writes to DNA_xx/out."""
+def command_img_simg(files: List[str], project_dir: str, delete_src: bool = False, source_dir_name: str = "input") -> None:
+    """Exact DNA-Android img_ov_simg.sh logic: reads from input/out, writes to out (safe in-place swap when source==out)."""
     input_dir, _decomp_dir, out_dir, _cfg_dir = get_project_dirs(project_dir)
+    src_dir = out_dir if source_dir_name == "out" else input_dir
     for fname in files:
         fname = fname.strip()
         if not fname:
             continue
-        src = fname if os.path.isabs(fname) else os.path.join(input_dir, fname)
+        src = fname if os.path.isabs(fname) else os.path.join(src_dir, fname)
         bname = os.path.basename(src)
         dst = os.path.join(out_dir, bname)
+        in_place = os.path.abspath(src) == os.path.abspath(dst)
+        actual_dst = (dst + ".conv.tmp") if in_place else dst
         itype = gettype_mod.gettype(src)
+        disp_type = gettype_mod.gettype_display(src)
+        if not _is_simg_convertible_display(disp_type):
+            print(f"> 不支持转换：{bname} <{disp_type}>", flush=True)
+            continue
         if itype in ("ext", "erofs", "f2fs", "super"):
             print(f"> Raw -> Sparse 开始转换：{bname} <{itype}>", flush=True)
-            run_cmd([resolve_tool("img2simg"), src, dst])
+            run_cmd([resolve_tool("img2simg"), src, actual_dst])
         elif itype == "sparse":
-            print(f"> Sparse -> Raw 开始转换：{bname}", flush=True)
-            run_cmd([resolve_tool("simg2img"), src, dst])
+            print(f"> Sparse -> Raw 开始转换：{bname} <{disp_type}>", flush=True)
+            run_cmd([resolve_tool("simg2img"), src, actual_dst])
         else:
-            print(f"> 不支持转换：{bname} <{itype}>", flush=True)
+            print(f"> 不支持转换：{bname} <{disp_type}>", flush=True)
             continue
-        if delete_src and os.path.isfile(src):
+        if in_place:
+            shutil.move(actual_dst, dst)
+        elif delete_src and os.path.isfile(src):
             print(f"> 删除源文件：{bname}", flush=True)
             os.remove(src)
         print(f"> 转换完成：{dst}", flush=True)
 
 
 def command_img_dat_br(
-    files: List[str], project_dir: str, out_type: str, br_level: int = 3, delete_src: bool = False
+    files: List[str], project_dir: str, out_type: str, br_level: int = 3, delete_src: bool = False, source_dir_name: str = "input"
 ) -> None:
-    """Exact DNA-Android command_convert logic: reads from DNA_xx/input, writes to DNA_xx/out."""
+    """Exact DNA-Android command_convert logic: reads from input/out, writes to out."""
     input_dir, _decomp_dir, out_dir, _cfg_dir = get_project_dirs(project_dir)
+    src_dir = out_dir if source_dir_name == "out" else input_dir
     for fname in files:
         fname = fname.strip()
         if not fname:
             continue
-        src = fname if os.path.isabs(fname) else os.path.join(input_dir, fname)
+        src = fname if os.path.isabs(fname) else os.path.join(src_dir, fname)
         label = os.path.splitext(os.path.basename(src))[0]
         itype = gettype_mod.gettype(src)
-        if itype not in ("ext", "erofs", "f2fs", "sparse"):
-            raise ValueError(f"不支持转换: {os.path.basename(src)} <{itype}>")
+        disp_type = gettype_mod.gettype_display(src)
+        if not _is_logical_fs_display(disp_type):
+            raise ValueError(f"不支持 img-dat-br 转换（仅支持 ext/erofs/f2fs 逻辑分区）: {os.path.basename(src)} <{disp_type}>")
 
         sparse_src = src
         temp_sparse = None
@@ -801,15 +827,16 @@ def command_img_dat_br(
             os.remove(src)
 
 
-def command_zst_img(files: List[str], project_dir: str, level: int = 3, delete_src: bool = False) -> None:
-    """Exact DNA-Android zstd_img.sh logic: reads from DNA_xx/input, writes to DNA_xx/out."""
+def command_zst_img(files: List[str], project_dir: str, level: int = 3, delete_src: bool = False, source_dir_name: str = "input") -> None:
+    """Exact DNA-Android zstd_img.sh logic: reads from input/out, writes to out."""
     input_dir, _decomp_dir, out_dir, _cfg_dir = get_project_dirs(project_dir)
+    src_dir = out_dir if source_dir_name == "out" else input_dir
     zstd_bin = resolve_tool("zstd")
     for fname in files:
         fname = fname.strip()
         if not fname:
             continue
-        src = fname if os.path.isabs(fname) else os.path.join(input_dir, fname)
+        src = fname if os.path.isabs(fname) else os.path.join(src_dir, fname)
         bname = os.path.basename(src)
         if not os.path.isfile(src):
             raise FileNotFoundError(f"文件不存在: {src}")
@@ -895,14 +922,24 @@ def command_scan(project_dir: str, kind: str) -> None:
             if os.path.isfile(full) and name.endswith(".img"):
                 itype = gettype_mod.gettype_display(full)
                 items.append({"value": name, "label": f"{name} ({itype})", "extra": itype})
-    elif kind == "out_img":
-        for name in sorted(os.listdir(out_dir)):
-            full = os.path.join(out_dir, name)
+    elif kind in ("logical_in", "logical_out", "out_img"):
+        scan_dir = input_dir if kind == "logical_in" else out_dir
+        for name in sorted(os.listdir(scan_dir)):
+            full = os.path.join(scan_dir, name)
             if os.path.isfile(full) and name.endswith(".img"):
                 if name == "super.img":
                     continue
                 itype = gettype_mod.gettype_display(full)
-                if "super" in itype:
+                if not _is_logical_fs_display(itype):
+                    continue
+                items.append({"value": name, "label": f"{name} ({itype})", "extra": itype})
+    elif kind in ("simg_in", "simg_out", "out_all_img"):
+        scan_dir = input_dir if kind == "simg_in" else out_dir
+        for name in sorted(os.listdir(scan_dir)):
+            full = os.path.join(scan_dir, name)
+            if os.path.isfile(full) and name.endswith(".img"):
+                itype = gettype_mod.gettype_display(full)
+                if not _is_simg_convertible_display(itype):
                     continue
                 items.append({"value": name, "label": f"{name} ({itype})", "extra": itype})
     elif kind == "super":
@@ -915,6 +952,11 @@ def command_scan(project_dir: str, kind: str) -> None:
     elif kind == "zst_img":
         for name in sorted(os.listdir(input_dir)):
             full = os.path.join(input_dir, name)
+            if os.path.isfile(full) and (name.endswith(".zst") or name.endswith(".zstd") or name.endswith(".img")):
+                items.append({"value": name, "label": name})
+    elif kind == "out_zst_img":
+        for name in sorted(os.listdir(out_dir)):
+            full = os.path.join(out_dir, name)
             if os.path.isfile(full) and (name.endswith(".zst") or name.endswith(".zstd") or name.endswith(".img")):
                 items.append({"value": name, "label": name})
     elif kind == "split_sparse":
@@ -942,7 +984,14 @@ def main() -> int:
 
     p_scan = sub.add_parser("scan")
     p_scan.add_argument("project")
-    p_scan.add_argument("kind", choices=["dir", "br", "dat", "img", "out_img", "super", "zst_img", "split_sparse"])
+    p_scan.add_argument(
+        "kind",
+        choices=[
+            "dir", "br", "dat", "img",
+            "logical_in", "logical_out", "simg_in", "simg_out",
+            "out_img", "out_all_img", "super", "zst_img", "out_zst_img", "split_sparse",
+        ],
+    )
 
     p_pl = sub.add_parser("payload-list")
     p_pl.add_argument("source")
@@ -995,6 +1044,7 @@ def main() -> int:
     p_is.add_argument("files")
     p_is.add_argument("--project", required=True)
     p_is.add_argument("--delete", type=int, default=0)
+    p_is.add_argument("--source-dir", choices=["input", "out"], default="input")
 
     p_idb = sub.add_parser("img-dat-br")
     p_idb.add_argument("files")
@@ -1002,12 +1052,14 @@ def main() -> int:
     p_idb.add_argument("--type", choices=["dat", "br"], default="dat")
     p_idb.add_argument("--br-level", type=int, default=3)
     p_idb.add_argument("--delete", type=int, default=0)
+    p_idb.add_argument("--source-dir", choices=["input", "out"], default="input")
 
     p_zst = sub.add_parser("zst-img")
     p_zst.add_argument("files")
     p_zst.add_argument("--project", required=True)
     p_zst.add_argument("--level", type=int, default=3)
     p_zst.add_argument("--delete", type=int, default=0)
+    p_zst.add_argument("--source-dir", choices=["input", "out"], default="input")
 
     p_ms = sub.add_parser("merge-sparse")
     p_ms.add_argument("prefixes")
@@ -1113,15 +1165,20 @@ def main() -> int:
             )
         elif args.cmd == "img-simg":
             files = [f.strip() for f in args.files.split(",") if f.strip()]
-            command_img_simg(files, args.project, delete_src=(args.delete == 1))
+            command_img_simg(files, args.project, delete_src=(args.delete == 1), source_dir_name=args.source_dir)
         elif args.cmd == "img-dat-br":
             files = [f.strip() for f in args.files.split(",") if f.strip()]
             command_img_dat_br(
-                files, args.project, out_type=args.type, br_level=args.br_level, delete_src=(args.delete == 1)
+                files,
+                args.project,
+                out_type=args.type,
+                br_level=args.br_level,
+                delete_src=(args.delete == 1),
+                source_dir_name=args.source_dir,
             )
         elif args.cmd == "zst-img":
             files = [f.strip() for f in args.files.split(",") if f.strip()]
-            command_zst_img(files, args.project, level=args.level, delete_src=(args.delete == 1))
+            command_zst_img(files, args.project, level=args.level, delete_src=(args.delete == 1), source_dir_name=args.source_dir)
         elif args.cmd == "merge-sparse":
             prefixes = [p.strip() for p in args.prefixes.split(",") if p.strip()]
             command_merge_sparse(prefixes, args.project, delete_src=(args.delete == 1))

@@ -172,6 +172,7 @@ public partial class WorkspaceViewModel : ObservableObject
     // ===== Repack Super =====
     public string[] SuperSourceDirOptions { get; } = { "input", "out" };
     [ObservableProperty] private string _superSourceDir = "input";
+    [ObservableProperty] private string _convertSourceDir = "input";
     public string[] SuperTypeOptions { get; } = { "virtual_ab", "ab", "a_only" };
     [ObservableProperty] private int _superTypeIndex; // 0=VAB, 1=AB, 2=A
     [ObservableProperty] private int _superFormatIndex = 1; // 0=raw, 1=sparse
@@ -182,8 +183,15 @@ public partial class WorkspaceViewModel : ObservableObject
     {
         if (SelectedAction == WorkspaceActionKind.RepackSuper)
         {
-            TargetItems.Clear();
             _ = RefreshActiveActionListCoreAsync(WorkspaceActionKind.RepackSuper);
+        }
+    }
+
+    partial void OnConvertSourceDirChanged(string value)
+    {
+        if (SelectedAction is WorkspaceActionKind.ConvertImgSimg or WorkspaceActionKind.ConvertImgDatBr or WorkspaceActionKind.ConvertZstImg)
+        {
+            _ = RefreshActiveActionListCoreAsync(SelectedAction);
         }
     }
 
@@ -288,12 +296,16 @@ public partial class WorkspaceViewModel : ObservableObject
                     await LoadScanAsync("dat", expectedAction, ct);
                     break;
                 case WorkspaceActionKind.ExtractImg:
-                case WorkspaceActionKind.ConvertImgSimg:
-                case WorkspaceActionKind.ConvertImgDatBr:
                     await LoadScanAsync("img", expectedAction, ct);
                     break;
+                case WorkspaceActionKind.ConvertImgSimg:
+                    await LoadScanAsync(ConvertSourceDir == "out" ? "simg_out" : "simg_in", expectedAction, ct);
+                    break;
+                case WorkspaceActionKind.ConvertImgDatBr:
+                    await LoadScanAsync(ConvertSourceDir == "out" ? "logical_out" : "logical_in", expectedAction, ct);
+                    break;
                 case WorkspaceActionKind.RepackSuper:
-                    await LoadScanAsync(SuperSourceDir == "out" ? "out_img" : "img", expectedAction, ct);
+                    await LoadScanAsync(SuperSourceDir == "out" ? "logical_out" : "logical_in", expectedAction, ct);
                     break;
                 case WorkspaceActionKind.ExtractSuper:
                     var sfiles = await DnaEngineService.Instance.ScanProjectAsync(ProjectPath, "super");
@@ -315,7 +327,7 @@ public partial class WorkspaceViewModel : ObservableObject
                     await LoadScanAsync("dir", expectedAction, ct);
                     break;
                 case WorkspaceActionKind.ConvertZstImg:
-                    await LoadScanAsync("zst_img", expectedAction, ct);
+                    await LoadScanAsync(ConvertSourceDir == "out" ? "out_zst_img" : "zst_img", expectedAction, ct);
                     break;
                 case WorkspaceActionKind.MergeSparse:
                     await LoadScanAsync("split_sparse", expectedAction, ct);
@@ -340,7 +352,10 @@ public partial class WorkspaceViewModel : ObservableObject
             ActionNotice = kind switch
             {
                 "dir" => "decomp 目录暂无分区",
-                "out_img" => "out 目录暂无可用镜像",
+                "logical_out" => "out 目录暂无可用逻辑分区镜像",
+                "logical_in" => "input 目录暂无可用逻辑分区镜像",
+                "out_img" or "out_all_img" or "out_zst_img" or "simg_out" => "out 目录暂无支持转换的镜像",
+                "simg_in" => "input 目录暂无支持转换的镜像",
                 _ => "input 目录暂无文件"
             };
     }
@@ -616,7 +631,8 @@ public partial class WorkspaceViewModel : ObservableObject
         {
             "img-simg", string.Join(",", chosen),
             "--project", ProjectPath,
-            "--delete", DeleteSourceFiles ? "1" : "0"
+            "--delete", DeleteSourceFiles ? "1" : "0",
+            "--source-dir", ConvertSourceDir == "out" ? "out" : "input"
         };
         await DnaEngineService.Instance.RunStreamingAsync(args, "img-simg 互转");
     }
@@ -632,7 +648,8 @@ public partial class WorkspaceViewModel : ObservableObject
             "--project", ProjectPath,
             "--type", targetType,
             "--br-level", ConvertBrLevel.ToString(),
-            "--delete", DeleteSourceFiles ? "1" : "0"
+            "--delete", DeleteSourceFiles ? "1" : "0",
+            "--source-dir", ConvertSourceDir == "out" ? "out" : "input"
         };
         await DnaEngineService.Instance.RunStreamingAsync(args, $"img -> {targetType.ToUpperInvariant()} 转换");
     }
@@ -646,7 +663,8 @@ public partial class WorkspaceViewModel : ObservableObject
             "zst-img", string.Join(",", chosen),
             "--project", ProjectPath,
             "--level", ZstdLevel.ToString(),
-            "--delete", DeleteSourceFiles ? "1" : "0"
+            "--delete", DeleteSourceFiles ? "1" : "0",
+            "--source-dir", ConvertSourceDir == "out" ? "out" : "input"
         };
         await DnaEngineService.Instance.RunStreamingAsync(args, "zst-img 互转");
     }

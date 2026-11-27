@@ -21,9 +21,12 @@
   - `EROFS`：支持 `lz4hc` / `lz4` / `lzma` 压缩方式与 `0–9` 压缩等级。
   - `F2FS`：支持 Android 压缩与只读属性。
   - `Kernel / Boot`：基于 `magiskboot` + `cpio` 解包与重打包。
-- **Super 合成**：支持 `virtual_ab`、`ab`、`a_only` 与 `raw`/`sparse` 格式；支持切换 **合并路径**（默认 `input`，可切换 `out` 直接合并新打包镜像，输出统一位于 `out/super.img`）。
+- **Super 合成**：支持 `virtual_ab`、`ab`、`a_only` 与 `raw`/`sparse` 格式；支持切换 **合并路径**（默认 `input`，可切换 `out` 直接合并新打包镜像，输出统一位于 `out/super.img`）；候选列表自动过滤仅保留逻辑分区镜像（`ext`/`erofs`/`f2fs`），剔除 `super`/`kernel`/`vbmeta` 等非逻辑分区。
 - **批量打包容错**：多选打包时若某个分区失败，自动标红跳过并继续打包其余已选分区，结束后输出成功/失败汇总。
-- **格式转换**：`img-simg` 互转、`img-dat-br` 转换、`zst-img` 互转、合并 Sparse 分段。
+- **格式转换**（前 3 项均支持切换 `input` / `out` 来源目录，输出统一至 `out`）：
+  - `img-simg` 互转：支持 `ext` / `erofs` / `f2fs` / `super`（raw ↔ sparse 无损互转，原地转换自动安全替换），候选列表与引擎校验自动剔除不支持的 `kernel` / `vbmeta` / 未知镜像。
+  - `img-dat-br` 转换：仅支持 `ext` / `erofs` / `f2fs` 逻辑分区，候选列表与引擎校验自动剔除 `super` / `kernel` / `vbmeta` 等非逻辑分区镜像。
+  - `zst-img` 互转与合并 Sparse 分段。
 
 ### 3. 内置文件管理器与编辑/预览工具
 - **安全沙箱**：根目录严格限定于 `~/DNA`，支持复选框 + `Ctrl`/`Shift` 多选、全选/反选、导入、新建目录、创建软链接、删除。
