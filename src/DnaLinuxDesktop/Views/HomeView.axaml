@@ -25,56 +25,46 @@
     </Button>
 
     <!-- Main Centered 4-Option Home Screen with Generous Spacing -->
-    <StackPanel HorizontalAlignment="Center"
-                VerticalAlignment="Center"
-                Margin="0,-36,0,0"
-                Spacing="46">
-      <TextBlock Text="{Binding L[AppTitle]}"
-                 FontSize="36"
-                 FontWeight="Bold"
-                 LetterSpacing="0.5"
-                 HorizontalAlignment="Center" />
+    <Grid ColumnDefinitions="230,40,230"
+          RowDefinitions="126,32,126"
+          HorizontalAlignment="Center"
+          VerticalAlignment="Center">
+      <Button Grid.Row="0" Grid.Column="0"
+              Classes="home-card"
+              Command="{Binding OpenSelectProjectCommand}">
+        <StackPanel Spacing="12" HorizontalAlignment="Center">
+          <PathIcon Data="{StaticResource IconFolderOpen}" Width="28" Height="28" Foreground="#F59E0B" HorizontalAlignment="Center" />
+          <TextBlock Text="{Binding L[SelectProject]}" FontSize="16" FontWeight="SemiBold" HorizontalAlignment="Center" />
+        </StackPanel>
+      </Button>
 
-      <Grid ColumnDefinitions="230,40,230"
-            RowDefinitions="126,32,126"
-            HorizontalAlignment="Center">
-        <Button Grid.Row="0" Grid.Column="0"
-                Classes="home-card"
-                Command="{Binding OpenSelectProjectCommand}">
-          <StackPanel Spacing="12" HorizontalAlignment="Center">
-            <PathIcon Data="{StaticResource IconFolderOpen}" Width="28" Height="28" Foreground="#F59E0B" HorizontalAlignment="Center" />
-            <TextBlock Text="{Binding L[SelectProject]}" FontSize="16" FontWeight="SemiBold" HorizontalAlignment="Center" />
-          </StackPanel>
-        </Button>
+      <Button Grid.Row="0" Grid.Column="2"
+              Classes="home-card"
+              Command="{Binding OpenNewProjectCommand}">
+        <StackPanel Spacing="12" HorizontalAlignment="Center">
+          <PathIcon Data="{StaticResource IconPlus}" Width="28" Height="28" Foreground="#3B82F6" HorizontalAlignment="Center" />
+          <TextBlock Text="{Binding L[NewProject]}" FontSize="16" FontWeight="SemiBold" HorizontalAlignment="Center" />
+        </StackPanel>
+      </Button>
 
-        <Button Grid.Row="0" Grid.Column="2"
-                Classes="home-card"
-                Command="{Binding OpenNewProjectCommand}">
-          <StackPanel Spacing="12" HorizontalAlignment="Center">
-            <PathIcon Data="{StaticResource IconPlus}" Width="28" Height="28" Foreground="#3B82F6" HorizontalAlignment="Center" />
-            <TextBlock Text="{Binding L[NewProject]}" FontSize="16" FontWeight="SemiBold" HorizontalAlignment="Center" />
-          </StackPanel>
-        </Button>
+      <Button Grid.Row="2" Grid.Column="0"
+              Classes="home-card"
+              Command="{Binding OpenDeleteProjectCommand}">
+        <StackPanel Spacing="12" HorizontalAlignment="Center">
+          <PathIcon Data="{StaticResource IconTrash}" Width="26" Height="26" Foreground="#F87171" HorizontalAlignment="Center" />
+          <TextBlock Text="{Binding L[DeleteProject]}" FontSize="16" FontWeight="SemiBold" HorizontalAlignment="Center" />
+        </StackPanel>
+      </Button>
 
-        <Button Grid.Row="2" Grid.Column="0"
-                Classes="home-card"
-                Command="{Binding OpenDeleteProjectCommand}">
-          <StackPanel Spacing="12" HorizontalAlignment="Center">
-            <PathIcon Data="{StaticResource IconTrash}" Width="26" Height="26" Foreground="#F87171" HorizontalAlignment="Center" />
-            <TextBlock Text="{Binding L[DeleteProject]}" FontSize="16" FontWeight="SemiBold" HorizontalAlignment="Center" />
-          </StackPanel>
-        </Button>
-
-        <Button Grid.Row="2" Grid.Column="2"
-                Classes="home-card"
-                Command="{Binding OpenPluginManagerCommand}">
-          <StackPanel Spacing="12" HorizontalAlignment="Center">
-            <PathIcon Data="{StaticResource IconPlugin}" Width="28" Height="28" Foreground="#A78BFA" HorizontalAlignment="Center" />
-            <TextBlock Text="{Binding L[PluginManager]}" FontSize="16" FontWeight="SemiBold" HorizontalAlignment="Center" />
-          </StackPanel>
-        </Button>
-      </Grid>
-    </StackPanel>
+      <Button Grid.Row="2" Grid.Column="2"
+              Classes="home-card"
+              Command="{Binding OpenPluginManagerCommand}">
+        <StackPanel Spacing="12" HorizontalAlignment="Center">
+          <PathIcon Data="{StaticResource IconPlugin}" Width="28" Height="28" Foreground="#A78BFA" HorizontalAlignment="Center" />
+          <TextBlock Text="{Binding L[PluginManager]}" FontSize="16" FontWeight="SemiBold" HorizontalAlignment="Center" />
+        </StackPanel>
+      </Button>
+    </Grid>
 
     <!-- ========== MODAL 1: SELECT PROJECT ========== -->
     <Border Classes="modal-backdrop"
