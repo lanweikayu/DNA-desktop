@@ -10,12 +10,14 @@
         MinWidth="1080"
         MinHeight="660"
         SystemDecorations="None"
+        TransparencyLevelHint="Transparent"
         WindowStartupLocation="CenterScreen"
-        Background="{DynamicResource AppBackgroundBrush}">
+        Background="Transparent">
 
   <!--
     Borderless custom-chrome shell (eliminates thick white WSLg/Weston server-side frame):
-    - Subtle 1px theme-matched outer hairline border (auto-hidden when maximized)
+    - Subtle 1px theme-matched outer hairline border & soft rounded corners (auto-squared when maximized)
+    - Smooth open & close window animations (scale + fade + brand reveal curtain)
     - Sleek 36px theme-matched draggable title bar with vector min/max/close buttons
     - Native _NET_WM_MOVERESIZE edge/corner resize handles
     - Root 1:4 horizontal layout below title bar (1* Persistent Terminal : 4* Page Container)
@@ -23,11 +25,27 @@
   <Border x:Name="WindowFrameBorder"
           BorderBrush="{DynamicResource WindowBorderBrush}"
           BorderThickness="1"
-          Background="{DynamicResource AppBackgroundBrush}">
+          CornerRadius="8"
+          ClipToBounds="True"
+          Background="{DynamicResource AppBackgroundBrush}"
+          Opacity="0"
+          RenderTransformOrigin="0.5,0.5"
+          RenderTransform="translateY(16px) scale(0.95)">
     <Grid>
-      <Grid RowDefinitions="36,*">
+      <Grid x:Name="RootShellGrid"
+            RowDefinitions="36,*"
+            RenderTransformOrigin="0.5,0.5"
+            RenderTransform="scale(0.985)">
+        <Grid.Transitions>
+          <Transitions>
+            <TransformOperationsTransition Property="RenderTransform" Duration="0:0:0.28" Easing="CubicEaseOut" />
+          </Transitions>
+        </Grid.Transitions>
+
         <!-- Custom Theme-Matched Title Bar -->
-        <Border Grid.Row="0"
+        <Border x:Name="TitleBarBorder"
+                Grid.Row="0"
+                CornerRadius="7,7,0,0"
                 Background="{DynamicResource TitleBarBgBrush}"
                 BorderBrush="{DynamicResource DividerBrush}"
                 BorderThickness="0,0,0,1"
@@ -113,6 +131,53 @@
           </TransitioningContentControl>
         </Grid>
       </Grid>
+
+      <!-- Launch Brand Reveal Curtain (auto-hidden after open animation) -->
+      <Border x:Name="LaunchSplashOverlay"
+              Background="{DynamicResource AppBackgroundBrush}"
+              ZIndex="200"
+              Opacity="1"
+              IsVisible="True">
+        <Border.Transitions>
+          <Transitions>
+            <DoubleTransition Property="Opacity" Duration="0:0:0.26" Easing="CubicEaseInOut" />
+          </Transitions>
+        </Border.Transitions>
+        <StackPanel x:Name="LaunchBrandStack"
+                    HorizontalAlignment="Center"
+                    VerticalAlignment="Center"
+                    Spacing="16"
+                    Opacity="0"
+                    RenderTransformOrigin="0.5,0.5"
+                    RenderTransform="translateY(10px) scale(0.92)">
+          <StackPanel.Transitions>
+            <Transitions>
+              <DoubleTransition Property="Opacity" Duration="0:0:0.26" Easing="CubicEaseOut" />
+              <TransformOperationsTransition Property="RenderTransform" Duration="0:0:0.28" Easing="CubicEaseOut" />
+            </Transitions>
+          </StackPanel.Transitions>
+          <Grid Width="86" Height="86" HorizontalAlignment="Center">
+            <Ellipse Width="86" Height="86" Fill="#283B82F6" />
+            <Ellipse Width="62" Height="62" Fill="#302563EB" />
+            <PathIcon Data="{StaticResource IconAppBrand}"
+                      Width="38" Height="38"
+                      Foreground="#3B82F6"
+                      HorizontalAlignment="Center"
+                      VerticalAlignment="Center" />
+          </Grid>
+          <TextBlock Text="{Binding L[AppTitle]}"
+                     FontSize="22"
+                     FontWeight="Bold"
+                     LetterSpacing="0.8"
+                     HorizontalAlignment="Center" />
+          <Border Width="96"
+                  Height="3"
+                  CornerRadius="2"
+                  Background="{DynamicResource AccentPrimaryBrush}"
+                  Opacity="0.85"
+                  HorizontalAlignment="Center" />
+        </StackPanel>
+      </Border>
 
       <!-- Invisible Edge & Corner Resize Handles (auto-disabled when maximized) -->
       <Grid x:Name="ResizeHandlesLayer" ZIndex="100">
