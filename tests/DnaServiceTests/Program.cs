@@ -10,6 +10,7 @@ static void Assert(bool cond, string msg)
 Console.WriteLine("=== C# Service & ViewModel Verification ===");
 
 // 1. ProjectService: DNA_ prefix, automatic input/decomp/out dirs, duplicate rejection
+ProjectService.Instance.DeleteProjects(new[] { "DNA_unit_alpha" });
 var (ok1, msg1, path1) = ProjectService.Instance.CreateProject("unit_alpha");
 Assert(ok1 && path1 != null && Path.GetFileName(path1) == "DNA_unit_alpha", $"Create failed: {msg1}");
 Assert(Directory.Exists(Path.Combine(path1!, "input")), "Missing DNA_xx/input");
@@ -223,6 +224,28 @@ ws.SelectMenuActionCommand.Execute("RepackBr");
 Assert(!ws.ShowRepackFormatRawSparse && ws.ShowRepackBrLevel, "RepackBr rules mismatch");
 Console.WriteLine("  [OK] WorkspaceViewModel verified (zero button-disable flicker)");
 
-// Cleanup
+// 6. SettingsViewModel decimal? DefaultSuperSizeGb spin-friendly round-trip (preserving user settings)
+var settingsFile = AppPaths.SettingsFile;
+string? savedSettingsJson = File.Exists(settingsFile) ? File.ReadAllText(settingsFile) : null;
+try
+{
+    var svm = new SettingsViewModel(() => { });
+    svm.DefaultSuperSizeGb = 9.0m;
+    Assert(Math.Abs(SettingsService.Instance.Current.DefaultSuperSizeGb - 9.0) < 0.001, "SettingsViewModel persist failed");
+    svm.DefaultSuperSizeGb = null;
+    Assert(Math.Abs(SettingsService.Instance.Current.DefaultSuperSizeGb - 8.5) < 0.001, "SettingsViewModel null fallback failed");
+}
+finally
+{
+    if (savedSettingsJson != null)
+        File.WriteAllText(settingsFile, savedSettingsJson);
+    else if (File.Exists(settingsFile))
+        File.Delete(settingsFile);
+    SettingsService.Instance.Load();
+}
+Console.WriteLine("  [OK] SettingsViewModel verified");
+
+// Cleanup (wait briefly for async WorkspaceViewModel scan process to exit so it won't recreate DNA_unit_alpha)
+await Task.Delay(350);
 ProjectService.Instance.DeleteProjects(new[] { "DNA_unit_alpha" });
 Console.WriteLine("ALL C# SERVICE & VIEWMODEL TESTS PASSED 100%!");

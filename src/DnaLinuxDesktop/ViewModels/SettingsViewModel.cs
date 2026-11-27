@@ -22,7 +22,7 @@ public partial class SettingsViewModel : ObservableObject
     [ObservableProperty] private int _defaultErofsLevel = 8;
     [ObservableProperty] private int _defaultZstdLevel = 3;
     [ObservableProperty] private string _defaultSuperGroup = "qti_dynamic_partitions";
-    [ObservableProperty] private double _defaultSuperSizeGb = 8.5;
+    [ObservableProperty] private decimal? _defaultSuperSizeGb = 8.5m;
     [ObservableProperty] private bool _createTextBackup = true;
 
     public string ProjectsRootDir => AppPaths.ProjectsRootDir;
@@ -48,7 +48,7 @@ public partial class SettingsViewModel : ObservableObject
         DefaultErofsLevel = s.DefaultErofsLevel;
         DefaultZstdLevel = s.DefaultZstdLevel;
         DefaultSuperGroup = s.DefaultSuperGroup;
-        DefaultSuperSizeGb = s.DefaultSuperSizeGb;
+        DefaultSuperSizeGb = (decimal)Math.Clamp(s.DefaultSuperSizeGb > 0 ? s.DefaultSuperSizeGb : 8.5, 0.1, 64.0);
         CreateTextBackup = s.CreateTextBackup;
         _loading = false;
     }
@@ -65,7 +65,8 @@ public partial class SettingsViewModel : ObservableObject
         s.DefaultErofsLevel = DefaultErofsLevel;
         s.DefaultZstdLevel = DefaultZstdLevel;
         s.DefaultSuperGroup = string.IsNullOrWhiteSpace(DefaultSuperGroup) ? "qti_dynamic_partitions" : DefaultSuperGroup.Trim();
-        s.DefaultSuperSizeGb = DefaultSuperSizeGb > 0 ? DefaultSuperSizeGb : 8.5;
+        var sizeGb = DefaultSuperSizeGb is > 0m ? (double)DefaultSuperSizeGb.Value : 8.5;
+        s.DefaultSuperSizeGb = Math.Round(Math.Clamp(sizeGb, 0.1, 64.0), 2);
         s.CreateTextBackup = CreateTextBackup;
         TerminalLogService.Instance.FontSize = TerminalFontSize;
         SettingsService.Instance.Save();
@@ -79,7 +80,7 @@ public partial class SettingsViewModel : ObservableObject
     partial void OnDefaultErofsLevelChanged(int value) => Persist();
     partial void OnDefaultZstdLevelChanged(int value) => Persist();
     partial void OnDefaultSuperGroupChanged(string value) => Persist();
-    partial void OnDefaultSuperSizeGbChanged(double value) => Persist();
+    partial void OnDefaultSuperSizeGbChanged(decimal? value) => Persist();
     partial void OnCreateTextBackupChanged(bool value) => Persist();
 
     [RelayCommand]
