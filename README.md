@@ -17,9 +17,9 @@
 ### 2. 镜像合成与格式转换
 - **独立合成入口**：拆分为「合成 img」「合成 dat」「合成 br」「合成 super」，按需展示各自支持的参数，不包含去除 AVB / data 加密选项。
 - **文件系统支持**：
-  - `EXT4`：支持读写（`rw`）/ 只读（`ro`）、自动/原镜像大小、`resize2fs -M` 空间压缩，完整兼容 Android 10+ System-as-Root (`system`) 挂载点与权限匹配。
+  - `EXT4`：支持读写（`rw`）/ 只读（`ro`）、自动/原镜像大小（默认按 DNA-Android `1%` 最低 `1 MiB` 预留空间，可在「设置」中按 `1%–10%` 调节，并含 4KB 块/元数据下限保底与 `ENOSPC` 自动重试）、`resize2fs -M` 空间压缩，完整兼容 Android 10+ System-as-Root (`system`) 挂载点与权限匹配。
   - `EROFS`：支持 `lz4hc` / `lz4` / `lzma` 压缩方式与 `0–9` 压缩等级。
-  - `F2FS`：支持 Android 压缩与只读属性。
+  - `F2FS`：支持 Android 压缩与只读属性（同步使用设置中的 `EXT4/F2FS 预留空间` 比例）。
   - `Kernel / Boot`：基于 `magiskboot` + `cpio` 解包与重打包。
 - **Super 合成**：支持 `virtual_ab`、`ab`、`a_only` 与 `raw`/`sparse` 格式；支持切换 **合并路径**（默认 `input`，可切换 `out` 直接合并新打包镜像，输出统一位于 `out/super.img`）；候选列表自动过滤仅保留逻辑分区镜像（`ext`/`erofs`/`f2fs`），剔除 `super`/`kernel`/`vbmeta` 等非逻辑分区。
 - **批量打包容错**：多选打包时若某个分区失败，自动标红跳过并继续打包其余已选分区，结束后输出成功/失败汇总。

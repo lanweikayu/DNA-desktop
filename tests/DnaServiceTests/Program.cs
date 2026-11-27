@@ -234,6 +234,14 @@ try
     Assert(Math.Abs(SettingsService.Instance.Current.DefaultSuperSizeGb - 9.0) < 0.001, "SettingsViewModel persist failed");
     svm.DefaultSuperSizeGb = null;
     Assert(Math.Abs(SettingsService.Instance.Current.DefaultSuperSizeGb - 8.5) < 0.001, "SettingsViewModel null fallback failed");
+    svm.Ext4SparePercent = 5;
+    Assert(SettingsService.Instance.Current.Ext4SparePercent == 5, "Ext4SparePercent persist failed");
+    svm.Ext4SparePercent = 99;
+    Assert(SettingsService.Instance.Current.Ext4SparePercent == 10, "Ext4SparePercent upper clamp failed");
+    svm.Ext4SparePercent = 0;
+    Assert(SettingsService.Instance.Current.Ext4SparePercent == 1, "Ext4SparePercent lower clamp failed");
+    svm.ResetDefaultsCommand.Execute(null);
+    Assert(svm.Ext4SparePercent == 1 && SettingsService.Instance.Current.Ext4SparePercent == 1, "Ext4SparePercent default MUST be 1%");
 }
 finally
 {

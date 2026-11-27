@@ -58,6 +58,7 @@ public class LocalizationService : INotifyPropertyChanged
         ["DefaultZstdLevelLabel"] = ("ZSTD 压缩等级", "ZSTD Level"),
         ["DefaultSuperGroupLabel"] = ("动态分区簇名", "Super Group Name"),
         ["DefaultSuperSizeLabel"] = ("Super 大小 (GB)", "Super Size (GB)"),
+        ["Ext4SparePercentLabel"] = ("EXT4/F2FS 预留空间", "EXT4/F2FS Spare"),
         ["EditorSection"] = ("编辑器", "Editor"),
         ["CreateTextBackupLabel"] = ("保存文本时生成 .bak 备份", "Create .bak backup on save"),
         ["PathsSection"] = ("目录", "Directories"),

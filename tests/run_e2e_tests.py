@@ -157,7 +157,33 @@ def main():
         assert os.path.isfile(os.path.join(out_d, "sysdemo.img")), "First partition missing!"
         assert os.path.isfile(os.path.join(out_d, "p_ext4.img")), "Partition AFTER failed one MUST still be packed!"
         assert "nonexistent_bad_part" in skip_proc.stderr
-        print("  [OK] EXT4 / EROFS / F2FS + SAR system + batch skip-on-error + clean re-unpack verified.")
+        # Verify EXT4 spare-percent (default 1% DNA-Android vs 10%), auto-size=0 exact orig retention, & many-tiny-files floor
+        spare_dir = os.path.join(dec, "sparecheck")
+        os.makedirs(spare_dir, exist_ok=True)
+        with open(os.path.join(spare_dir, "blob.bin"), "wb") as f:
+            f.write(b"\x5A" * (16 * 1024 * 1024))  # 16 MiB non-zero payload
+        run_cli("repack", "sparecheck", "--project", proj, "--fs", "ext4", "--out-type", "img", "--spare-percent", "1")
+        sz_1pct = os.path.getsize(os.path.join(out_d, "sparecheck.img"))
+        run_cli("repack", "sparecheck", "--project", proj, "--fs", "ext4", "--out-type", "img", "--spare-percent", "10")
+        sz_10pct = os.path.getsize(os.path.join(out_d, "sparecheck.img"))
+        # 16 MiB at 1% hits the DNA-Android 1 MiB floor -> exact 17.00 MiB; at 10% -> 17.60 MiB
+        assert sz_1pct == 17 * 1024 * 1024, f"1% EXT4 image expected exact 17 MiB (16 MiB + 1 MiB floor), got {sz_1pct}"
+        assert sz_10pct > 17.5 * 1024 * 1024 and sz_1pct < sz_10pct, f"Expected 1% ({sz_1pct}) < 10% ({sz_10pct})"
+        # Verify auto-size=0 retains orig_size instead of bloating
+        orig_exact = 17 * 1024 * 1024 + 65536
+        with open(os.path.join(dec, "config", "sparecheck_info"), "w") as f:
+            f.write(f"{orig_exact}\n")
+        run_cli("repack", "sparecheck", "--project", proj, "--fs", "ext4", "--out-type", "img", "--auto-size", "0", "--spare-percent", "10")
+        assert os.path.getsize(os.path.join(out_d, "sparecheck.img")) == orig_exact, "auto-size=0 MUST preserve exact orig_size when files fit!"
+        # Verify many tiny files (500 x 100B = 50KB bytes -> 2MB on 4KB EXT4 blocks) packs cleanly at 1% without ENOSPC
+        tiny_dir = os.path.join(dec, "tinycheck")
+        os.makedirs(tiny_dir, exist_ok=True)
+        for ti in range(500):
+            with open(os.path.join(tiny_dir, f"f_{ti:04d}.conf"), "wb") as f:
+                f.write(b"k=v\n" * 25)
+        run_cli("repack", "tinycheck", "--project", proj, "--fs", "ext4", "--out-type", "img", "--spare-percent", "1")
+        assert os.path.isfile(os.path.join(out_d, "tinycheck.img"))
+        print("  [OK] EXT4 / EROFS / F2FS + SAR system + 1%-10% spare + batch skip-on-error + clean re-unpack verified.")
 
         print("=== [3] Verify BR / DAT Pack -> out & Full Unpack Chain input -> decomp ===")
         run_cli("repack", "sysdemo", "--project", proj, "--fs", "ext4", "--out-type", "br", "--br-level", "2")

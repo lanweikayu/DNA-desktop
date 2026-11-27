@@ -79,30 +79,66 @@ def run_cmd(cmd: List[str], cwd: Optional[str] = None, check: bool = True) -> in
         bufsize=1,
     )
     assert proc.stdout is not None
+    tail_lines: List[str] = []
     for line in proc.stdout:
         sys.stdout.write(line)
         sys.stdout.flush()
+        if len(tail_lines) >= 40:
+            tail_lines.pop(0)
+        tail_lines.append(line)
     rc = proc.wait()
     if check and rc != 0:
-        raise RuntimeError(f"命令执行失败 (退出码 {rc}): {' '.join(cmd)}")
+        detail = "".join(tail_lines[-10:]).strip()
+        raise RuntimeError(f"命令执行失败 (退出码 {rc}): {' '.join(cmd)}" + (f"\n{detail}" if detail else ""))
     return rc
 
 
-def get_dir_size(path: str) -> int:
-    """Exact DNA-Android get_size algorithm + safe minimum overhead."""
-    size = 0
-    for root, _dirs, files in os.walk(path):
+def _scan_dir_metrics(path: str) -> Tuple[int, int, int, int, int]:
+    """Return (byte_size, blk4k_size, file_count, dir_count, link_count)."""
+    byte_size = 0
+    blk4k_size = 0
+    file_count = 0
+    dir_count = 0
+    link_count = 0
+    for root, dirs, files in os.walk(path):
+        dir_count += len(dirs)
         for fname in files:
             fp = os.path.join(root, fname)
-            if not os.path.islink(fp):
+            if os.path.islink(fp):
+                link_count += 1
+            else:
+                file_count += 1
                 try:
-                    size += os.path.getsize(fp)
+                    sz = os.path.getsize(fp)
+                    byte_size += sz
+                    blk4k_size += ((sz + 4095) // 4096) * 4096
                 except OSError:
                     pass
-    # DNA-Android: spare_size = size // 100; if spare_size < 1MB: spare_size = 1MB
-    # Add extra safety cushion for ext4 metadata overhead on very small partitions
-    spare = max(size // 10, 8 * 1024 * 1024)
-    return size + spare
+    return byte_size, blk4k_size, file_count, max(dir_count, 1), link_count
+
+
+def get_ext4_min_size(path: str, inode_count: int = 0) -> int:
+    """Tight EXT4 minimum capacity: 4KB-aligned data blocks + inode table + dirs + group metadata."""
+    _byte_sz, blk4k_sz, fc, dc, lc = _scan_dir_metrics(path)
+    inodes = max(inode_count, fc + dc + lc + 12, 128)
+    groups = max(1, math.ceil(max(blk4k_sz, 4096) / (32768 * 4096)))
+    meta = inodes * 256 + dc * 4096 + groups * 65536 + 262144
+    return blk4k_sz + meta
+
+
+def get_dir_size(path: str, spare_percent: int = 1, inode_count: int = 0) -> int:
+    """
+    DNA-Android get_size algorithm (configurable 1%-10% spare, default 1%, min 1 MiB)
+    with a tight EXT4 4KB-block + metadata floor so tiny-file-heavy directories never hit ENOSPC.
+    """
+    pct = max(1, min(10, int(spare_percent)))
+    byte_sz, blk4k_sz, fc, dc, lc = _scan_dir_metrics(path)
+    spare = max((byte_sz * pct) // 100, 1048576)
+    dna_size = byte_sz + spare
+    inodes = max(inode_count, fc + dc + lc + 12, 128)
+    groups = max(1, math.ceil(max(blk4k_sz, 4096) / (32768 * 4096)))
+    min_ext4 = blk4k_sz + inodes * 256 + dc * 4096 + groups * 65536 + 262144
+    return max(dna_size, min_ext4)
 
 
 def read_info_lines(info_path: str) -> List[str]:
@@ -404,10 +440,12 @@ def repack_directory(
     erofs_level: int = 8,
     f2fs_compress: int = 1,
     compress_ext4: int = 0,
+    spare_percent: int = 1,
 ) -> str:
     """
     Repack a directory inside DNA_xx/decomp into DNA_xx/out (IMG, DAT, or BR).
     """
+    spare_percent = max(1, min(10, int(spare_percent)))
     _input_dir, decomp_dir, out_dir, cfg_dir = get_project_dirs(project_dir)
     source_dir = dir_name if os.path.isabs(dir_name) else os.path.join(decomp_dir, dir_name)
     if not os.path.isdir(source_dir):
@@ -438,7 +476,7 @@ def repack_directory(
     fspatch_mod.filepatch(source_dir, contexts, for_f2fs=(fs_type == "f2fs"))
 
     if fs_type == "ext4":
-        print(f"> 开始合成：{label}.img <ext4>", flush=True)
+        print(f"> 开始合成：{label}.img <ext4> (预留空间 {spare_percent}%)", flush=True)
         # System-as-root check matching DNA-Android
         if label == "system" and os.path.isfile(os.path.join(source_dir, "system", "build.prop")):
             mount_point = "/"
@@ -448,62 +486,90 @@ def repack_directory(
         orig_size = 0
         if info_lines and info_lines[0].isdigit():
             orig_size = int(info_lines[0])
+        min_needed = get_ext4_min_size(source_dir, inode_count=inode_count)
         if auto_size == 1 or orig_size <= 0:
-            target_size = get_dir_size(source_dir)
+            target_size = get_dir_size(source_dir, spare_percent=spare_percent, inode_count=inode_count)
+        elif orig_size < min_needed:
+            expanded = get_dir_size(source_dir, spare_percent=spare_percent, inode_count=inode_count)
+            print(
+                f"> 原镜像大小 ({orig_size / 1048576:.2f} MB) 不足以容纳当前文件，自动扩容至 {expanded / 1048576:.2f} MB",
+                flush=True,
+            )
+            target_size = expanded
         else:
-            target_size = max(orig_size, get_dir_size(source_dir))
+            target_size = orig_size
 
         block_size = 4096
         blocks = math.ceil(target_size / block_size)
-        mke2fs_cmd = [
-            resolve_tool("mke2fs"),
-            "-O",
-            "^has_journal,^metadata_csum,extent,huge_file,^flex_bg,^64bit,uninit_bg,dir_nlink,extra_isize",
-            "-t",
-            "ext4",
-            "-b",
-            str(block_size),
-            "-L",
-            label,
-            "-I",
-            "256",
-            "-M",
-            mount_point,
-            "-N",
-            str(inode_count),
-            "-m",
-            "0",
-            "-F",
-            out_img,
-            str(blocks),
+        e2fsdroid_cmd = [
+            resolve_tool("e2fsdroid"),
+            "-e",
+            "-T",
+            "1230768000",
+            "-C",
+            fsconfig,
+            "-S",
+            contexts,
+            "-f",
+            source_dir,
+            "-a",
+            f"/{label}",
         ]
-        try:
-            run_cmd(mke2fs_cmd)
-            e2fsdroid_cmd = [
-                resolve_tool("e2fsdroid"),
-                "-e",
-                "-T",
-                "1230768000",
-                "-C",
-                fsconfig,
-                "-S",
-                contexts,
-                "-f",
-                source_dir,
-                "-a",
-                f"/{label}",
+        if rw_mode == 0:
+            e2fsdroid_cmd.append("-s")
+        e2fsdroid_cmd.append(out_img)
+
+        max_attempts = 3
+        for attempt in range(max_attempts):
+            mke2fs_cmd = [
+                resolve_tool("mke2fs"),
+                "-O",
+                "^has_journal,^metadata_csum,extent,huge_file,^flex_bg,^64bit,uninit_bg,dir_nlink,extra_isize",
+                "-t",
+                "ext4",
+                "-b",
+                str(block_size),
+                "-L",
+                label,
+                "-I",
+                "256",
+                "-M",
+                mount_point,
+                "-N",
+                str(inode_count),
+                "-m",
+                "0",
+                "-F",
+                out_img,
+                str(blocks),
             ]
-            if rw_mode == 0:
-                e2fsdroid_cmd.append("-s")
-            e2fsdroid_cmd.append(out_img)
-            run_cmd(e2fsdroid_cmd)
-            if compress_ext4 == 1:
-                print(f"> 压缩 EXT4 镜像空间: {label}.img", flush=True)
+            try:
+                run_cmd(mke2fs_cmd)
+                run_cmd(e2fsdroid_cmd)
+                break
+            except Exception as exc:
+                if os.path.isfile(out_img):
+                    os.remove(out_img)
+                err_low = str(exc).lower()
+                is_nospace = ("could not allocate block" in err_low) or ("no space left" in err_low)
+                if is_nospace and attempt + 1 < max_attempts:
+                    bump = max(blocks // 50, 512)  # +2% or +2 MiB
+                    blocks += bump
+                    print(
+                        f"> 空间略紧，自动增加 {bump * block_size / 1048576:.2f} MB 后重试 ({attempt + 2}/{max_attempts})...",
+                        flush=True,
+                    )
+                    continue
+                raise
+
+        if compress_ext4 == 1:
+            print(f"> 压缩 EXT4 镜像空间: {label}.img", flush=True)
+            try:
                 run_cmd([resolve_tool("resize2fs"), "-M", out_img])
-        except Exception:
-            if os.path.isfile(out_img):
-                os.remove(out_img)
-            raise
+            except Exception:
+                if os.path.isfile(out_img):
+                    os.remove(out_img)
+                raise
 
     elif fs_type == "erofs":
         print(f"> 开始合成: {label}.img <erofs>", flush=True)
@@ -529,7 +595,7 @@ def repack_directory(
     elif fs_type == "f2fs":
         print(f"> 开始合成: {label}.img <f2fs>", flush=True)
         # F2FS requires minimum ~52MB for valid Android layout with project_quota+compression
-        f2size = max(get_dir_size(source_dir) + 18489344, 67108864)
+        f2size = max(get_dir_size(source_dir, spare_percent=spare_percent, inode_count=inode_count) + 18489344, 67108864)
         # Align to 4096
         f2size = math.ceil(f2size / 4096) * 4096
         run_cmd(["truncate", "-s", str(f2size), out_img])
@@ -1030,6 +1096,7 @@ def main() -> int:
     p_rep.add_argument("--erofs-level", type=int, default=8)
     p_rep.add_argument("--f2fs-compress", type=int, default=1)
     p_rep.add_argument("--compress-ext4", type=int, default=0)
+    p_rep.add_argument("--spare-percent", type=int, default=1)
 
     p_lpm = sub.add_parser("lpmake")
     p_lpm.add_argument("images")
@@ -1132,6 +1199,7 @@ def main() -> int:
                         erofs_level=args.erofs_level,
                         f2fs_compress=args.f2fs_compress,
                         compress_ext4=args.compress_ext4,
+                        spare_percent=args.spare_percent,
                     )
                     ok_list.append(d)
                 except Exception as exc:

@@ -96,6 +96,14 @@
               <TextBlock Text="{Binding L[DefaultsSection]}" FontSize="16" FontWeight="SemiBold" />
 
               <Grid ColumnDefinitions="150,*,44">
+                <TextBlock Text="{Binding L[Ext4SparePercentLabel]}" VerticalAlignment="Center" Margin="0,0,10,0" />
+                <Slider Grid.Column="1" Minimum="1" Maximum="10" TickFrequency="1" IsSnapToTickEnabled="True"
+                        Value="{Binding Ext4SparePercent}" VerticalAlignment="Center" />
+                <TextBlock Grid.Column="2" Text="{Binding Ext4SparePercent, StringFormat='{}{0}%'}"
+                           VerticalAlignment="Center" HorizontalAlignment="Right" />
+              </Grid>
+
+              <Grid ColumnDefinitions="150,*,44">
                 <TextBlock Text="{Binding L[DefaultBrLevelLabel]}" VerticalAlignment="Center" Margin="0,0,10,0" />
                 <Slider Grid.Column="1" Minimum="1" Maximum="7" TickFrequency="1" IsSnapToTickEnabled="True"
                         Value="{Binding DefaultBrLevel}" VerticalAlignment="Center" />

@@ -591,7 +591,8 @@ public partial class WorkspaceViewModel : ObservableObject
             "--erofs-mode", RepackErofsMode,
             "--erofs-level", RepackErofsLevel.ToString(),
             "--f2fs-compress", RepackF2fsCompress ? "1" : "0",
-            "--compress-ext4", RepackCompressExt4 ? "1" : "0"
+            "--compress-ext4", RepackCompressExt4 ? "1" : "0",
+            "--spare-percent", Math.Clamp(SettingsService.Instance.Current.Ext4SparePercent, 1, 10).ToString()
         };
         await DnaEngineService.Instance.RunStreamingAsync(args, $"合成 {outType.ToUpperInvariant()} ({RepackFsType})");
     }

@@ -34,6 +34,7 @@ public class SettingsService
         {
             Current = new AppSettings();
         }
+        Current.Ext4SparePercent = Math.Clamp(Current.Ext4SparePercent, 1, 10);
         Apply();
     }
 
