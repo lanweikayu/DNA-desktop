@@ -17,7 +17,7 @@ public static class AppPaths
                 Path.Combine(AppContext.BaseDirectory, "engine", "dna_cli.py"),
                 "/usr/local/DNA/engine/dna_cli.py",
                 Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", "engine", "dna_cli.py")),
-                "/home/zhangweihan/workspace/dnalinux/src/engine/dna_cli.py"
+                Path.GetFullPath(Path.Combine(Directory.GetCurrentDirectory(), "src", "engine", "dna_cli.py"))
             };
             return candidates.FirstOrDefault(File.Exists) ?? candidates[0];
         }
@@ -32,7 +32,7 @@ public static class AppPaths
                 Path.Combine(AppContext.BaseDirectory, "tools"),
                 "/usr/local/DNA/tools",
                 Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", "tools")),
-                "/home/zhangweihan/workspace/dnalinux/src/tools"
+                Path.GetFullPath(Path.Combine(Directory.GetCurrentDirectory(), "src", "tools"))
             };
             return candidates.FirstOrDefault(Directory.Exists) ?? candidates[0];
         }

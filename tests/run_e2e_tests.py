@@ -383,7 +383,8 @@ def main():
         print("  [OK] Payload local & cloud Range extraction to input/ verified.")
 
         print("=== [8] Verify Sample Plugin Execution ===")
-        sample_sh = "/home/zhangweihan/workspace/dnalinux/examples/rom-info-inspector/run.sh"
+        repo_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        sample_sh = os.path.join(repo_root, "examples", "rom-info-inspector", "run.sh")
         penv = os.environ.copy()
         penv.update({
             "DNA_DIR": DNA_ROOT,

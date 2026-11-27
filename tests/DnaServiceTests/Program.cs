@@ -182,7 +182,7 @@ Assert(extCnt == 1 && File.Exists(Path.Combine(outDir, "META-INF", "MANIFEST.MF"
 Console.WriteLine("  [OK] FileManager multi-select, symlink, sandbox, rename, recursive search, TextEditor, and ArchivePreview verified");
 
 // 3. TerminalLogService high-throughput burst test + semantic green/red classification
-Assert(TerminalLogService.ClassifyLine("> 分解完成: /home/zhangweihan/DNA/DNA_1/decomp/system") == DnaLinuxDesktop.Models.TerminalLogLevel.Success, "Success line should classify as Success (green)");
+Assert(TerminalLogService.ClassifyLine("> 分解完成: /home/user/DNA/DNA_1/decomp/system") == DnaLinuxDesktop.Models.TerminalLogLevel.Success, "Success line should classify as Success (green)");
 Assert(TerminalLogService.ClassifyLine("[OK] 任务完成: 分解img") == DnaLinuxDesktop.Models.TerminalLogLevel.Success, "OK line should classify as Success (green)");
 Assert(TerminalLogService.ClassifyLine("[ERROR] 任务失败 (退出码 1)") == DnaLinuxDesktop.Models.TerminalLogLevel.Error, "Error line should classify as Error (red)");
 Assert(TerminalLogService.ClassifyLine("> 分解失败") == DnaLinuxDesktop.Models.TerminalLogLevel.Error, "Failure line should classify as Error (red)");
@@ -198,9 +198,12 @@ Console.WriteLine($"  [OK] TerminalLogService semantic green/red colors + 10,000
 
 // 4. PluginService zip + legacy index.xml
 var ps = PluginService.Instance;
-var (pOk1, pMsg1) = ps.InstallPluginFromArchive("/home/zhangweihan/workspace/dnalinux/examples/rom-info-inspector.zip");
+var repoRoot = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", ".."));
+if (!Directory.Exists(Path.Combine(repoRoot, "examples")))
+    repoRoot = Directory.GetCurrentDirectory();
+var (pOk1, pMsg1) = ps.InstallPluginFromArchive(Path.Combine(repoRoot, "examples", "rom-info-inspector.zip"));
 Assert(pOk1, $"Archive plugin install failed: {pMsg1}");
-var (pOk2, pMsg2) = ps.InstallPluginFromFolder("/home/zhangweihan/workspace/dnalinux/examples/legacy-xml-sample");
+var (pOk2, pMsg2) = ps.InstallPluginFromFolder(Path.Combine(repoRoot, "examples", "legacy-xml-sample"));
 Assert(pOk2, $"XML plugin install failed: {pMsg2}");
 var plugins = ps.ListPlugins();
 var jsonPlugin = plugins.FirstOrDefault(p => p.Id == "rom-info-inspector");

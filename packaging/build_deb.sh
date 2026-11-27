@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-ROOT_DIR="/home/zhangweihan/workspace/dnalinux"
+ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 SRC_APP="${ROOT_DIR}/src/DnaLinuxDesktop"
 STAGE_DIR="/tmp/dna_deb_stage"
 DEB_OUT="${ROOT_DIR}/DNA-linux-desktop-install.deb"

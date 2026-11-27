@@ -4,7 +4,7 @@
 
 **DNA-linux-desktop** 提供灵活的扩展插件机制，允许 Android ROM 开发者在不修改主程序的情况下，使用 Bash Shell、Python 或自定义可执行程序扩展解包/修改/打包自动化流程。
 
-- **插件安装目录**：`~/.DNA/plugins/`（当前机器为 `/home/zhangweihan/.DNA/plugins/`）
+- **插件安装目录**：`~/.DNA/plugins/`
 - **每个插件占用独立子目录**：`~/.DNA/plugins/<插件目录名>/`
 - **支持的插件格式**：
   1. **原生标准格式（推荐）**：`plugin.json` + 执行脚本（如 `run.sh` / `main.py`）
@@ -114,17 +114,17 @@ my-awesome-plugin/
 
 | 环境变量 | 示例值 | 说明 |
 |---|---|---|
-| `DNA_DIR` | `/home/zhangweihan/DNA` | 总工程根目录 |
-| `DNA_PRO` | `/home/zhangweihan/DNA/DNA_HyperOS` | 当前选中的工程根目录 |
-| `DNA_INPUT` | `/home/zhangweihan/DNA/DNA_HyperOS/input` | 当前工程输入镜像目录 (`input`) |
-| `DNA_DECOMP` | `/home/zhangweihan/DNA/DNA_HyperOS/decomp` | 当前工程分解目录 (`decomp`，含 `decomp/config/`) |
-| `DNA_DRO` | `/home/zhangweihan/DNA/DNA_HyperOS/decomp` | 兼容 DNA-Android 的解包目录变量（指向 `decomp`） |
-| `DNA_OUT` | `/home/zhangweihan/DNA/DNA_HyperOS/out` | 当前工程合成输出目录 (`out`) |
+| `DNA_DIR` | `~/DNA` | 总工程根目录 |
+| `DNA_PRO` | `~/DNA/DNA_HyperOS` | 当前选中的工程根目录 |
+| `DNA_INPUT` | `~/DNA/DNA_HyperOS/input` | 当前工程输入镜像目录 (`input`) |
+| `DNA_DECOMP` | `~/DNA/DNA_HyperOS/decomp` | 当前工程分解目录 (`decomp`，含 `decomp/config/`) |
+| `DNA_DRO` | `~/DNA/DNA_HyperOS/decomp` | 兼容 DNA-Android 的解包目录变量（指向 `decomp`） |
+| `DNA_OUT` | `~/DNA/DNA_HyperOS/out` | 当前工程合成输出目录 (`out`) |
 | `DNA_PROJECT_NAME` | `DNA_HyperOS` | 当前工程文件夹名 |
-| `DNA_CONFIG_DIR` | `/home/zhangweihan/.DNA` | 软件配置与插件根目录 |
+| `DNA_CONFIG_DIR` | `~/.DNA` | 软件配置与插件根目录 |
 | `DNA_TOOLS_DIR` | `/usr/local/DNA/tools` | 内置 x86_64 原生工具链目录 |
 | `DNA_ENGINE` | `/usr/local/DNA/engine/dna_cli.py` | 核心 Python 引擎 CLI 路径 |
-| `DNA_PLUGIN_DIR` | `/home/zhangweihan/.DNA/plugins/xxx` | 当前插件自身所在目录 |
+| `DNA_PLUGIN_DIR` | `~/.DNA/plugins/xxx` | 当前插件自身所在目录 |
 | `PATH` | `/usr/local/DNA/tools:...` | 已前置内置工具链，可直接调用 `simg2img`、`lpmake`、`mkfs.erofs`、`magiskboot`、`brotli`、`zstd` 等 |
 | `PYTHONUNBUFFERED` | `1` | 确保 Python `print()` 实时刷新到左侧终端日志栏 |
 | `<自定义参数名>` | 由用户界面输入决定 | `parameters` 中定义的每一个参数值 |

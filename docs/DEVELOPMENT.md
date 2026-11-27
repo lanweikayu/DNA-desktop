@@ -104,9 +104,8 @@
 ### 4.1 源码仓库目录结构
 
 ```
-/home/zhangweihan/workspace/dnalinux/
-├── DNA-Android.apk                     # 原始参考 APK
-├── DNA-linux-desktop-install.deb       # 最终交付 Debian 安装包
+DNA-linux-desktop/
+├── DNA-linux-desktop-install.deb       # 构建生成的 Debian 安装包（已加入 .gitignore）
 ├── src/
 │   ├── DnaLinuxDesktop.sln             # .NET 10 解决方案文件
 │   ├── DnaLinuxDesktop/                # Avalonia UI 桌面应用源码
@@ -132,12 +131,12 @@
 
 ### 4.2 运行时文件存放路径
 
-| 用途 | 路径（当前用户 `zhangweihan`） | 说明 |
+| 用途 | 路径 | 说明 |
 |---|---|---|
 | 程序安装目录 | `/usr/local/DNA/` | 包含主程序、`engine/`、`tools/` |
 | 终端启动命令 | `/usr/local/bin/DNA` | 终端任意路径输入 `DNA` 即可启动 |
-| 应用配置与插件目录 | `/home/zhangweihan/.DNA/` (`~/.DNA/`) | 存放 `settings.json` 与 `plugins/` |
-| 总工程目录 | `/home/zhangweihan/DNA/` (`~/DNA/`) | 存放 `DNA_*` 工程文件夹，也是内置文件管理器根目录 |
+| 应用配置与插件目录 | `~/.DNA/` | 存放 `settings.json` 与 `plugins/` |
+| 总工程目录 | `~/DNA/` | 存放 `DNA_*` 工程文件夹，也是内置文件管理器根目录 |
 | 单工程输入目录 | `~/DNA/DNA_<名称>/input/` | 存放待分解/转换的 `.img`、`.br`、`.dat`、`.zst`、`super.img`、分段文件等 |
 | 单工程分解目录 | `~/DNA/DNA_<名称>/decomp/` | 存放解包后的分区目录，权限配置文件位于 `decomp/config/` (`*_fs_config`、`*_file_contexts`、`*_info`) |
 | 单工程输出目录 | `~/DNA/DNA_<名称>/out/` | 存放合成与格式转换生成的输出文件 |
@@ -187,7 +186,7 @@ sudo apt-get install -y \
 ### 6.2 本地编译与运行
 
 ```bash
-cd /home/zhangweihan/workspace/dnalinux/src/DnaLinuxDesktop
+cd src/DnaLinuxDesktop
 dotnet build -c Release
 dotnet run -c Release
 ```
@@ -195,19 +194,18 @@ dotnet run -c Release
 ### 6.3 生成 Debian 安装包 (`DNA-linux-desktop-install.deb`)
 
 ```bash
-bash /home/zhangweihan/workspace/dnalinux/packaging/build_deb.sh
+bash packaging/build_deb.sh
 ```
 
-脚本将自动发布自包含（self-contained `linux-x64`）.NET 10 应用、打包 `engine/` 与 `tools/`、生成 `/usr/local/bin/DNA` 启动脚本与 `.desktop` 菜单项，并输出至：
-`/home/zhangweihan/workspace/dnalinux/DNA-linux-desktop-install.deb`。
+脚本将自动发布自包含（self-contained `linux-x64`）.NET 10 应用、打包 `engine/` 与 `tools/`、生成 `/usr/local/bin/DNA` 启动脚本与 `.desktop` 菜单项，并输出至仓库根目录下的 `DNA-linux-desktop-install.deb`。
 
 ### 6.4 安装、启动与卸载
 
 ```bash
 # 安装 .deb 包
-sudo apt install -y /home/zhangweihan/workspace/dnalinux/DNA-linux-desktop-install.deb
+sudo apt install -y ./DNA-linux-desktop-install.deb
 # 或使用 dpkg
-sudo dpkg -i /home/zhangweihan/workspace/dnalinux/DNA-linux-desktop-install.deb
+sudo dpkg -i ./DNA-linux-desktop-install.deb
 sudo apt-get install -f -y
 
 # 终端任意位置启动
@@ -224,7 +222,7 @@ sudo apt remove -y dna-linux-desktop
 执行端到端测试套件（涵盖安装目录验证、工程增删防重名、全格式解包/打包/权限释放、Super raw/sparse、Payload 本地与云端 HTTP Range、Kernel/Boot、格式转换、插件导入/运行/删除、文件管理器安全沙箱与软链接测试）：
 
 ```bash
-python3 /home/zhangweihan/workspace/dnalinux/tests/run_e2e_tests.py
+python3 tests/run_e2e_tests.py
 ```
 
 ---
