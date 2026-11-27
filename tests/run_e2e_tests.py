@@ -1,0 +1,344 @@
+#!/usr/bin/env python3
+"""
+End-to-end verification suite for installed DNA-linux-desktop (/usr/local/DNA).
+Verifies strict DNA_xx/{input, decomp, out} layout + all formats + GUI smoke test.
+"""
+import gzip
+import http.server
+import json
+import lzma
+import os
+import shutil
+import signal
+import socketserver
+import struct
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import zipfile
+
+INSTALLED_CLI = "/usr/local/DNA/engine/dna_cli.py"
+INSTALLED_TOOLS = "/usr/local/DNA/tools"
+INSTALLED_LAUNCHER = "/usr/local/bin/DNA"
+HOME = os.path.expanduser("~")
+DNA_ROOT = os.path.join(HOME, "DNA")
+DNA_CFG = os.path.join(HOME, ".DNA")
+
+
+def run_cli(*args):
+    env = os.environ.copy()
+    env["DNA_TOOLS_DIR"] = INSTALLED_TOOLS
+    env["PATH"] = f"{INSTALLED_TOOLS}:{env.get('PATH', '')}"
+    p = subprocess.run(["python3", "-u", INSTALLED_CLI, *args], env=env, capture_output=True, text=True)
+    if p.returncode != 0:
+        print(f"FAIL: dna_cli {' '.join(args)}")
+        print("STDOUT:\n" + p.stdout)
+        print("STDERR:\n" + p.stderr)
+        raise SystemExit(1)
+    return p.stdout
+
+
+def main():
+    print("=== [1] Verify Installed Package Layout ===")
+    assert os.path.isfile("/usr/local/DNA/DNA-linux-desktop") and os.access("/usr/local/DNA/DNA-linux-desktop", os.X_OK)
+    assert os.path.isfile(INSTALLED_LAUNCHER) and os.access(INSTALLED_LAUNCHER, os.X_OK)
+    assert os.path.isfile(INSTALLED_CLI)
+    for tool in (
+        "mke2fs", "e2fsdroid", "resize2fs", "mkfs.erofs", "extract.erofs",
+        "mkfs.f2fs", "sload.f2fs", "extract.f2fs", "lpmake", "magiskboot",
+        "simg2img", "img2simg", "brotli", "zstd", "cpio", "busybox"
+    ):
+        tpath = os.path.join(INSTALLED_TOOLS, tool)
+        assert os.path.isfile(tpath) and os.access(tpath, os.X_OK), f"Missing tool: {tpath}"
+    print("  [OK] /usr/local/DNA & /usr/local/bin/DNA & 16 x86_64 tools verified.")
+
+    sys.path.insert(0, "/usr/local/DNA/engine")
+    import update_metadata_pb2 as um
+
+    os.makedirs(DNA_ROOT, exist_ok=True)
+    os.makedirs(os.path.join(DNA_CFG, "plugins"), exist_ok=True)
+    proj = os.path.join(DNA_ROOT, "DNA_e2e_autotest")
+    if os.path.exists(proj):
+        shutil.rmtree(proj)
+    inp = os.path.join(proj, "input")
+    dec = os.path.join(proj, "decomp")
+    out_d = os.path.join(proj, "out")
+    os.makedirs(inp, exist_ok=True)
+    os.makedirs(os.path.join(dec, "sysdemo/bin"), exist_ok=True)
+    os.makedirs(out_d, exist_ok=True)
+
+    with open(os.path.join(dec, "sysdemo/build.prop"), "w") as f:
+        f.write("ro.build.version.release=15\nro.product.model=DNA-Test\n")
+    with open(os.path.join(dec, "sysdemo/bin/app"), "w") as f:
+        f.write("#!/bin/sh\necho ok\n")
+    os.symlink("build.prop", os.path.join(dec, "sysdemo/prop_link"))
+
+    tmp_http = tempfile.mkdtemp(prefix="dna_http_")
+    try:
+        print("=== [2] Verify EXT4 / EROFS / F2FS (input -> decomp -> out) + Permissions ===")
+        # Verify scan dir finds decomp/sysdemo without "(含权限配置)"
+        scan_dirs = json.loads(run_cli("scan", proj, "dir"))
+        assert len(scan_dirs) == 1 and scan_dirs[0]["label"] == "sysdemo", f"Unexpected dir scan: {scan_dirs}"
+
+        # EXT4 rw + resize2fs
+        out = run_cli("repack", "sysdemo", "--project", proj, "--fs", "ext4", "--out-type", "img", "--read", "1", "--auto-size", "1", "--format", "0", "--compress-ext4", "1")
+        assert "mke2fs" in out and "e2fsdroid" in out and "resize2fs" in out
+        assert os.path.isfile(os.path.join(out_d, "sysdemo.img"))
+        shutil.copy2(os.path.join(out_d, "sysdemo.img"), os.path.join(inp, "p_ext4.img"))
+        run_cli("extract", "p_ext4.img", "--project", proj)
+        assert os.path.isfile(os.path.join(dec, "p_ext4/build.prop"))
+        assert os.path.islink(os.path.join(dec, "p_ext4/prop_link"))
+        assert os.path.isfile(os.path.join(dec, "config/p_ext4_fs_config"))
+        assert os.path.isfile(os.path.join(dec, "config/p_ext4_file_contexts"))
+
+        # EXT4 ro + sparse
+        run_cli("repack", "p_ext4", "--project", proj, "--fs", "ext4", "--out-type", "img", "--read", "0", "--auto-size", "0", "--format", "1")
+        assert "sparse/ext" in run_cli("gettype", os.path.join(out_d, "p_ext4.img"))
+
+        # EROFS lz4hc + extract
+        run_cli("repack", "sysdemo", "--project", proj, "--fs", "erofs", "--out-type", "img", "--erofs-mode", "lz4hc", "--erofs-level", "8", "--format", "0")
+        shutil.copy2(os.path.join(out_d, "sysdemo.img"), os.path.join(inp, "p_erofs.img"))
+        run_cli("extract", "p_erofs.img", "--project", proj)
+        assert os.path.isfile(os.path.join(dec, "p_erofs/build.prop"))
+        assert os.path.isfile(os.path.join(dec, "config/p_erofs_fs_config"))
+        assert os.path.isfile(os.path.join(dec, "config/p_erofs_file_contexts"))
+
+        # F2FS compressed + extract
+        run_cli("repack", "sysdemo", "--project", proj, "--fs", "f2fs", "--out-type", "img", "--f2fs-compress", "1", "--format", "0")
+        shutil.copy2(os.path.join(out_d, "sysdemo.img"), os.path.join(inp, "p_f2fs.img"))
+        run_cli("extract", "p_f2fs.img", "--project", proj)
+        assert os.path.isfile(os.path.join(dec, "p_f2fs/build.prop"))
+        assert os.path.isfile(os.path.join(dec, "config/p_f2fs_fs_config"))
+        assert os.path.isfile(os.path.join(dec, "config/p_f2fs_file_contexts"))
+
+        # Clean re-unpack test: user-added files (including read-only dir/file) & stale config lines MUST disappear
+        for pname in ("p_ext4", "p_erofs"):
+            ro_dir = os.path.join(dec, pname, "user_added_ro_dir")
+            os.makedirs(ro_dir, exist_ok=True)
+            ro_file = os.path.join(ro_dir, "extra_mod.txt")
+            with open(ro_file, "w") as f:
+                f.write("should be wiped on re-unpack\n")
+            os.chmod(ro_file, 0o444)
+            os.chmod(ro_dir, 0o555)
+            with open(os.path.join(dec, "config", f"{pname}_fs_config"), "a") as f:
+                f.write(f"{pname}/user_added_ro_dir/extra_mod.txt 0 0 0644\n")
+            run_cli("extract", f"{pname}.img", "--project", proj)
+            assert not os.path.exists(ro_dir), f"Stale user-added dir survived re-unpack in {pname}!"
+            assert os.path.isfile(os.path.join(dec, pname, "build.prop")), f"Original file missing after re-unpack in {pname}!"
+            cfg_txt = open(os.path.join(dec, "config", f"{pname}_fs_config")).read()
+            assert "user_added_ro_dir" not in cfg_txt, f"Stale fs_config entry survived re-unpack in {pname}!"
+        print("  [OK] EXT4 / EROFS / F2FS (input/decomp/out) + permissions + clean re-unpack verified.")
+
+        print("=== [3] Verify BR / DAT Pack -> out & Full Unpack Chain input -> decomp ===")
+        run_cli("repack", "sysdemo", "--project", proj, "--fs", "ext4", "--out-type", "br", "--br-level", "2")
+        for sfx in (".new.dat.br", ".transfer.list", ".patch.dat"):
+            shutil.copy2(os.path.join(out_d, f"sysdemo{sfx}"), os.path.join(inp, f"chain{sfx}"))
+        run_cli("extract", "chain.new.dat.br", "--project", proj, "--delete", "1")
+        assert os.path.isfile(os.path.join(dec, "chain/build.prop"))
+        assert os.path.isfile(os.path.join(dec, "config/chain_fs_config"))
+        print("  [OK] BR -> DAT -> IMG -> decomp + permissions verified.")
+
+        print("=== [4] Verify Super Raw & Sparse (VAB / AB / A-only) + 0B Ignore & Naming ===")
+        # 4a. VAB Raw & Sparse: ignore 0B _b slots, output clean names (no _a/_b)
+        run_cli("lpmake", "p_ext4.img,p_erofs.img", "--project", proj, "--type", "VAB", "--format", "0", "--super-size", "0.2", "--super-group", "qti_dynamic_partitions")
+        assert run_cli("gettype", os.path.join(out_d, "super.img")).strip() == "super"
+        run_cli("lpmake", "p_ext4.img,p_erofs.img", "--project", proj, "--type", "VAB", "--format", "1", "--super-size", "0.2", "--super-group", "qti_dynamic_partitions")
+        assert run_cli("gettype", os.path.join(out_d, "super.img")).strip() == "sparse/super"
+        shutil.copy2(os.path.join(out_d, "super.img"), os.path.join(inp, "super.img"))
+        parts = json.loads(run_cli("lpunpack-list", os.path.join(inp, "super.img")))
+        assert [x["name"] for x in parts] == ["p_ext4", "p_erofs"], f"VAB list should omit 0B & strip _a/_b: {parts}"
+        assert all(x["super_type"] == "VAB" and x["size"] > 0 for x in parts)
+        os.remove(os.path.join(inp, "p_ext4.img"))
+        os.remove(os.path.join(inp, "p_erofs.img"))
+        # Verify lpunpack (分解super) with selected + full extract produces clean names and NO 0B _b files
+        run_cli("lpunpack", os.path.join(inp, "super.img"), "--project", proj, "--partitions", "p_ext4,p_erofs")
+        assert os.path.isfile(os.path.join(inp, "p_ext4.img")) and os.path.getsize(os.path.join(inp, "p_ext4.img")) > 0
+        assert os.path.isfile(os.path.join(inp, "p_erofs.img")) and os.path.getsize(os.path.join(inp, "p_erofs.img")) > 0
+        for bad in ("p_ext4_a.img", "p_ext4_b.img", "p_erofs_a.img", "p_erofs_b.img"):
+            assert not os.path.exists(os.path.join(inp, bad)), f"Unexpected slot-suffixed or 0B file in VAB unpack: {bad}"
+        # Also verify extract super.img (分解img auto-detect)
+        os.remove(os.path.join(inp, "p_ext4.img"))
+        os.remove(os.path.join(inp, "p_erofs.img"))
+        run_cli("extract", "super.img", "--project", proj)
+        assert os.path.isfile(os.path.join(inp, "p_ext4.img"))
+        assert os.path.isfile(os.path.join(inp, "p_erofs.img"))
+        for bad in ("p_ext4_a.img", "p_ext4_b.img", "p_erofs_a.img", "p_erofs_b.img"):
+            assert not os.path.exists(os.path.join(inp, bad)), f"Unexpected file in VAB extract: {bad}"
+
+        # 4b. VAB active slot B (system_a=0B, system_b>0B) -> must still ignore 0B _a & output system.img
+        vab_b_super = os.path.join(tmp_http, "vab_slotb.img")
+        sz_e4 = os.path.getsize(os.path.join(inp, "p_ext4.img"))
+        subprocess.run([
+            os.path.join(INSTALLED_TOOLS, "lpmake"),
+            "--metadata-size", "65536", "--super-name", "super",
+            "--device", "super:134217728", "--metadata-slots", "3", "--virtual-ab",
+            "--group", "qti_dynamic_partitions_a:133169152",
+            "--group", "qti_dynamic_partitions_b:133169152",
+            "--partition", "system_a:none:0:qti_dynamic_partitions_a",
+            "--partition", f"system_b:none:{sz_e4}:qti_dynamic_partitions_b",
+            "--image", f"system_b={os.path.join(inp, 'p_ext4.img')}",
+            "-F", "--output", vab_b_super,
+        ], check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        vab_b_parts = json.loads(run_cli("lpunpack-list", vab_b_super))
+        assert [x["name"] for x in vab_b_parts] == ["system"], f"VAB slot-B list mismatch: {vab_b_parts}"
+        run_cli("lpunpack", vab_b_super, "--project", proj)
+        assert os.path.isfile(os.path.join(inp, "system.img")) and not os.path.exists(os.path.join(inp, "system_b.img"))
+        os.remove(os.path.join(inp, "system.img"))
+
+        # 4c. True Dual-slot AB (p_ext4_a & p_ext4_b populated, p_erofs_b 0B)
+        shutil.copy2(os.path.join(inp, "p_ext4.img"), os.path.join(inp, "p_ext4_b.img"))
+        run_cli("lpmake", "p_ext4.img,p_erofs.img", "--project", proj, "--type", "AB", "--format", "0", "--super-size", "0.2", "--super-group", "qti_dynamic_partitions")
+        os.remove(os.path.join(inp, "p_ext4_b.img"))
+        ab_super = os.path.join(out_d, "super.img")
+        ab_parts = json.loads(run_cli("lpunpack-list", ab_super))
+        assert [x["name"] for x in ab_parts] == ["p_ext4_a", "p_ext4_b", "p_erofs_a"], f"Dual-AB list mismatch: {ab_parts}"
+        assert all(x["super_type"] == "AB" and x["size"] > 0 for x in ab_parts)
+        ab_dir = os.path.join(tmp_http, "ab_out")
+        os.makedirs(ab_dir, exist_ok=True)
+        sys.path.insert(0, "/usr/local/DNA/engine")
+        import lpunpack as installed_lp
+        installed_lp.extract_super_partitions(ab_super, ab_dir, slot_a_only=False)
+        assert sorted(os.listdir(ab_dir)) == ["p_erofs_a.img", "p_ext4_a.img", "p_ext4_b.img"]
+        ab_a_dir = os.path.join(tmp_http, "ab_aonly_out")
+        installed_lp.extract_super_partitions(ab_super, ab_a_dir, slot_a_only=True)
+        assert sorted(os.listdir(ab_a_dir)) == ["p_erofs.img", "p_ext4.img"]
+
+        # 4d. A-only super
+        run_cli("lpmake", "p_ext4.img,p_erofs.img", "--project", proj, "--type", "A", "--format", "0", "--super-size", "0.2", "--super-group", "qti_dynamic_partitions")
+        aonly_parts = json.loads(run_cli("lpunpack-list", os.path.join(out_d, "super.img")))
+        assert [x["name"] for x in aonly_parts] == ["p_ext4", "p_erofs"] and aonly_parts[0]["super_type"] == "A-only"
+        print("  [OK] Super VAB (slot A & slot B) / Dual-AB / A-only unpack, 0B ignore, and naming verified.")
+
+        print("=== [5] Verify Kernel/Boot Image (input -> decomp -> out) ===")
+        ram_src = os.path.join(tmp_http, "ram")
+        os.makedirs(ram_src, exist_ok=True)
+        with open(os.path.join(ram_src, "init"), "w") as f:
+            f.write("#!/bin/sh\n")
+        cpio_f = os.path.join(tmp_http, "r.cpio")
+        subprocess.run(f'cd "{ram_src}" && find . | sed 1d | sed "s|^\\./||" | "{INSTALLED_TOOLS}/cpio" -H newc -R 0:0 -o -F "{cpio_f}"', shell=True, check=True)
+        ram_gz = gzip.compress(open(cpio_f, "rb").read())
+        kern = b"\x00" * 4096
+        pad = lambda b: b + (b"\x00" * ((4096 - len(b) % 4096) % 4096))
+        hdr = struct.pack("<8s10I16s512s32s1024s", b"ANDROID!", len(kern), 0x10008000, len(ram_gz), 0x11000000, 0, 0x10f00000, 0x10000100, 4096, 0, 0, b"dna", b"", b"\x00"*32, b"")
+        with open(os.path.join(inp, "boot.img"), "wb") as bf:
+            bf.write(pad(hdr) + pad(kern) + pad(ram_gz))
+        run_cli("extract", "boot.img", "--project", proj)
+        assert os.path.isfile(os.path.join(dec, "boot/ramdisk/init"))
+        run_cli("repack", "boot", "--project", proj, "--fs", "ext4", "--out-type", "img")
+        assert run_cli("gettype", os.path.join(out_d, "boot.img")).strip() == "kernel"
+        print("  [OK] Kernel/Boot unpack & repack verified.")
+
+        print("=== [6] Verify Format Conversions (input -> out) ===")
+        run_cli("img-simg", "p_erofs.img", "--project", proj)
+        assert "sparse" in run_cli("gettype", os.path.join(out_d, "p_erofs.img"))
+        shutil.copy2(os.path.join(out_d, "p_erofs.img"), os.path.join(inp, "seg.img.0"))
+        shutil.copy2(os.path.join(out_d, "p_erofs.img"), os.path.join(inp, "seg.img.1"))
+        run_cli("merge-sparse", "seg.img", "--project", proj, "--delete", "1")
+        assert os.path.isfile(os.path.join(out_d, "seg.img"))
+        run_cli("img-dat-br", "p_erofs.img", "--project", proj, "--type", "dat")
+        assert os.path.isfile(os.path.join(out_d, "p_erofs.new.dat"))
+        run_cli("zst-img", "p_erofs.img", "--project", proj, "--level", "3")
+        assert os.path.isfile(os.path.join(out_d, "p_erofs.img.zst"))
+        print("  [OK] All 4 format conversions verified.")
+
+        print("=== [7] Verify Payload Local ZIP & Cloud HTTP Range Extract (-> input) ===")
+        d1 = b"X" * 4096
+        d2 = lzma.compress(b"Y" * 4096)
+        mf = um.DeltaArchiveManifest(block_size=4096, minor_version=0)
+        p1 = mf.partitions.add(partition_name="init_boot")
+        p1.new_partition_info.size = len(d1)
+        op1 = p1.operations.add(type=um.InstallOperation.REPLACE, data_offset=0, data_length=len(d1))
+        op1.dst_extents.add(start_block=0, num_blocks=1)
+        p2 = mf.partitions.add(partition_name="vbmeta")
+        p2.new_partition_info.size = 4096
+        op2 = p2.operations.add(type=um.InstallOperation.REPLACE_XZ, data_offset=len(d1), data_length=len(d2))
+        op2.dst_extents.add(start_block=0, num_blocks=1)
+        mb = mf.SerializeToString()
+        pbytes = b"CrAU" + struct.pack(">QQI", 2, len(mb), 0) + mb + d1 + d2
+        zpath = os.path.join(tmp_http, "cloud_ota.zip")
+        with zipfile.ZipFile(zpath, "w", compression=zipfile.ZIP_STORED) as zf:
+            zf.writestr("payload.bin", pbytes)
+
+        class RangeHandler(http.server.SimpleHTTPRequestHandler):
+            def __init__(self, *a, **kw):
+                super().__init__(*a, directory=tmp_http, **kw)
+            def log_message(self, *a): pass
+            def do_GET(self):
+                path = self.translate_path(self.path)
+                sz = os.path.getsize(path)
+                rng = self.headers.get("Range")
+                if rng and rng.startswith("bytes="):
+                    s, e = rng[6:].split("-")
+                    s_i = int(s); e_i = int(e) if e else sz - 1
+                    ln = e_i - s_i + 1
+                    self.send_response(206)
+                    self.send_header("Content-Range", f"bytes {s_i}-{e_i}/{sz}")
+                    self.send_header("Content-Length", str(ln))
+                    self.send_header("Accept-Ranges", "bytes")
+                    self.end_headers()
+                    with open(path, "rb") as f:
+                        f.seek(s_i); self.wfile.write(f.read(ln))
+                else:
+                    super().do_GET()
+
+        srv = socketserver.TCPServer(("127.0.0.1", 0), RangeHandler)
+        th = threading.Thread(target=srv.serve_forever, daemon=True)
+        th.start()
+        try:
+            url = f"http://127.0.0.1:{srv.server_address[1]}/cloud_ota.zip"
+            pl = json.loads(run_cli("payload-list", url))
+            assert [x["name"] for x in pl] == ["init_boot", "vbmeta"]
+            run_cli("payload-extract", url, "--project", proj, "--partitions", "vbmeta")
+            assert open(os.path.join(inp, "vbmeta.img"), "rb").read() == b"Y" * 4096
+        finally:
+            srv.shutdown()
+        print("  [OK] Payload local & cloud Range extraction to input/ verified.")
+
+        print("=== [8] Verify Sample Plugin Execution ===")
+        sample_sh = "/home/zhangweihan/workspace/dnalinux/examples/rom-info-inspector/run.sh"
+        penv = os.environ.copy()
+        penv.update({
+            "DNA_DIR": DNA_ROOT,
+            "DNA_PRO": proj,
+            "DNA_INPUT": inp,
+            "DNA_DECOMP": dec,
+            "DNA_OUT": out_d,
+            "DNA_PROJECT_NAME": "DNA_e2e_autotest",
+            "DNA_TOOLS_DIR": INSTALLED_TOOLS,
+            "DNA_ENGINE": INSTALLED_CLI,
+            "SHOW_BUILD_PROP": "1",
+        })
+        pr = subprocess.run(["bash", sample_sh], env=penv, capture_output=True, text=True, check=True)
+        assert "ro.product.model=DNA-Test" in pr.stdout
+        print("  [OK] Sample plugin executed cleanly.")
+
+        print("=== [9] Verify `DNA` GUI Launch Smoke Test ===")
+        gui_proc = subprocess.Popen([INSTALLED_LAUNCHER], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        time.sleep(3.0)
+        alive = gui_proc.poll() is None
+        if alive:
+            gui_proc.send_signal(signal.SIGTERM)
+            try:
+                gui_proc.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                gui_proc.kill()
+            out_g, err_g = gui_proc.communicate()
+        else:
+            out_g, err_g = gui_proc.communicate()
+            print("GUI exited prematurely!", gui_proc.returncode, out_g, err_g)
+            raise SystemExit(1)
+        assert not err_g.strip(), f"Unexpected GUI stderr: {err_g}"
+        print("  [OK] `DNA` launched Avalonia GUI cleanly with zero stderr.")
+
+        print("\n========================================================")
+        print("  ALL 9 END-TO-END TESTS PASSED 100% ON INSTALLED DEB!  ")
+        print("========================================================")
+    finally:
+        shutil.rmtree(tmp_http, ignore_errors=True)
+        shutil.rmtree(proj, ignore_errors=True)
+
+
+if __name__ == "__main__":
+    main()

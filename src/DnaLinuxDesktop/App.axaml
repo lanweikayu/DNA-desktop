@@ -1,0 +1,268 @@
+<Application xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             x:Class="DnaLinuxDesktop.App"
+             RequestedThemeVariant="Dark">
+
+  <Application.Styles>
+    <FluentTheme />
+
+    <Style Selector="Window">
+      <Setter Property="FontFamily" Value="Noto Sans CJK SC, Noto Sans SC, WenQuanYi Micro Hei, Droid Sans Fallback, Inter, DejaVu Sans, sans-serif" />
+    </Style>
+
+    <Style Selector="CheckBox /template/ ContentPresenter">
+      <Setter Property="RecognizesAccessKey" Value="False" />
+    </Style>
+
+    <Style Selector="TextBlock.dir">
+      <Setter Property="FontWeight" Value="SemiBold" />
+    </Style>
+
+    <Style Selector="Button.home-card">
+      <Setter Property="HorizontalAlignment" Value="Stretch" />
+      <Setter Property="VerticalAlignment" Value="Stretch" />
+      <Setter Property="HorizontalContentAlignment" Value="Center" />
+      <Setter Property="VerticalContentAlignment" Value="Center" />
+      <Setter Property="Padding" Value="24,20" />
+      <Setter Property="CornerRadius" Value="14" />
+      <Setter Property="BorderThickness" Value="1" />
+      <Setter Property="Background" Value="{DynamicResource CardBackgroundBrush}" />
+      <Setter Property="BorderBrush" Value="{DynamicResource CardBorderBrush}" />
+      <Setter Property="Cursor" Value="Hand" />
+      <Setter Property="RenderTransform" Value="translateY(0px) scale(1)" />
+      <Setter Property="Transitions">
+        <Transitions>
+          <TransformOperationsTransition Property="RenderTransform" Duration="0:0:0.18" Easing="CubicEaseOut" />
+          <BrushTransition Property="BorderBrush" Duration="0:0:0.16" />
+          <BrushTransition Property="Background" Duration="0:0:0.16" />
+        </Transitions>
+      </Setter>
+    </Style>
+    <Style Selector="Button.home-card:pointerover">
+      <Setter Property="RenderTransform" Value="translateY(-3px) scale(1.015)" />
+    </Style>
+    <Style Selector="Button.home-card:pointerover /template/ ContentPresenter">
+      <Setter Property="Background" Value="{DynamicResource CardHoverBrush}" />
+      <Setter Property="BorderBrush" Value="{DynamicResource AccentPrimaryBrush}" />
+    </Style>
+    <Style Selector="Button.home-card:pressed">
+      <Setter Property="RenderTransform" Value="translateY(0px) scale(0.985)" />
+    </Style>
+
+    <Style Selector="Button.menu-btn">
+      <Setter Property="HorizontalAlignment" Value="Stretch" />
+      <Setter Property="HorizontalContentAlignment" Value="Left" />
+      <Setter Property="Padding" Value="12,8" />
+      <Setter Property="CornerRadius" Value="6" />
+      <Setter Property="Background" Value="Transparent" />
+      <Setter Property="BorderThickness" Value="0" />
+      <Setter Property="Cursor" Value="Hand" />
+    </Style>
+    <Style Selector="Button.menu-btn /template/ ContentPresenter">
+      <Setter Property="Transitions">
+        <Transitions>
+          <BrushTransition Property="Background" Duration="0:0:0.12" />
+        </Transitions>
+      </Setter>
+    </Style>
+    <Style Selector="Button.menu-btn:pointerover /template/ ContentPresenter">
+      <Setter Property="Background" Value="{DynamicResource CardHoverBrush}" />
+    </Style>
+    <Style Selector="Button.menu-btn:pressed">
+      <Setter Property="RenderTransform" Value="none" />
+    </Style>
+    <Style Selector="Button.menu-btn:pressed /template/ ContentPresenter">
+      <Setter Property="Background" Value="{DynamicResource CardHoverBrush}" />
+    </Style>
+    <Style Selector="Button.menu-btn.active">
+      <Setter Property="Background" Value="{DynamicResource AccentPrimaryBrush}" />
+      <Setter Property="Foreground" Value="#FFFFFF" />
+      <Setter Property="FontWeight" Value="SemiBold" />
+    </Style>
+    <Style Selector="Button.menu-btn.active /template/ ContentPresenter">
+      <Setter Property="Background" Value="{DynamicResource AccentPrimaryBrush}" />
+      <Setter Property="TextBlock.Foreground" Value="#FFFFFF" />
+    </Style>
+    <Style Selector="Button.menu-btn.active:pointerover /template/ ContentPresenter">
+      <Setter Property="Background" Value="{DynamicResource AccentPrimaryHoverBrush}" />
+      <Setter Property="TextBlock.Foreground" Value="#FFFFFF" />
+    </Style>
+    <Style Selector="Button.menu-btn.active:pressed /template/ ContentPresenter">
+      <Setter Property="Background" Value="{DynamicResource AccentPrimaryHoverBrush}" />
+      <Setter Property="TextBlock.Foreground" Value="#FFFFFF" />
+    </Style>
+
+    <!-- Smooth Modal Backdrop & Card Open/Close Transitions -->
+    <Style Selector="Border.modal-backdrop">
+      <Setter Property="Opacity" Value="0" />
+      <Setter Property="IsHitTestVisible" Value="False" />
+      <Setter Property="Transitions">
+        <Transitions>
+          <DoubleTransition Property="Opacity" Duration="0:0:0.18" Easing="CubicEaseOut" />
+        </Transitions>
+      </Setter>
+    </Style>
+    <Style Selector="Border.modal-backdrop.open">
+      <Setter Property="Opacity" Value="1" />
+      <Setter Property="IsHitTestVisible" Value="True" />
+    </Style>
+    <Style Selector="Border.modal-backdrop Border.modal-card">
+      <Setter Property="RenderTransform" Value="translateY(12px) scale(0.96)" />
+      <Setter Property="Opacity" Value="0" />
+      <Setter Property="Transitions">
+        <Transitions>
+          <TransformOperationsTransition Property="RenderTransform" Duration="0:0:0.20" Easing="CubicEaseOut" />
+          <DoubleTransition Property="Opacity" Duration="0:0:0.18" Easing="CubicEaseOut" />
+        </Transitions>
+      </Setter>
+    </Style>
+    <Style Selector="Border.modal-backdrop.open Border.modal-card">
+      <Setter Property="RenderTransform" Value="translateY(0px) scale(1)" />
+      <Setter Property="Opacity" Value="1" />
+    </Style>
+
+    <Style Selector="Button.primary-btn">
+      <Setter Property="Background" Value="{DynamicResource AccentPrimaryBrush}" />
+      <Setter Property="Foreground" Value="#FFFFFF" />
+      <Setter Property="FontWeight" Value="SemiBold" />
+      <Setter Property="Padding" Value="16,9" />
+      <Setter Property="CornerRadius" Value="6" />
+      <Setter Property="Cursor" Value="Hand" />
+    </Style>
+    <Style Selector="Button.primary-btn:pointerover /template/ ContentPresenter">
+      <Setter Property="Background" Value="{DynamicResource AccentPrimaryHoverBrush}" />
+      <Setter Property="TextBlock.Foreground" Value="#FFFFFF" />
+    </Style>
+
+    <Style Selector="Button.danger-btn">
+      <Setter Property="Background" Value="#DC2626" />
+      <Setter Property="Foreground" Value="#FFFFFF" />
+      <Setter Property="FontWeight" Value="SemiBold" />
+      <Setter Property="Padding" Value="14,8" />
+      <Setter Property="CornerRadius" Value="6" />
+      <Setter Property="Cursor" Value="Hand" />
+    </Style>
+    <Style Selector="Button.danger-btn:pointerover /template/ ContentPresenter">
+      <Setter Property="Background" Value="#B91C1C" />
+      <Setter Property="TextBlock.Foreground" Value="#FFFFFF" />
+    </Style>
+
+    <Style Selector="Button.tool-btn">
+      <Setter Property="Padding" Value="9,5" />
+      <Setter Property="CornerRadius" Value="5" />
+      <Setter Property="FontSize" Value="12" />
+      <Setter Property="Cursor" Value="Hand" />
+    </Style>
+
+    <!-- Window Caption Buttons -->
+    <Style Selector="Button.caption-btn">
+      <Setter Property="Width" Value="44" />
+      <Setter Property="Height" Value="36" />
+      <Setter Property="Padding" Value="0" />
+      <Setter Property="CornerRadius" Value="0" />
+      <Setter Property="BorderThickness" Value="0" />
+      <Setter Property="Background" Value="Transparent" />
+      <Setter Property="Foreground" Value="{DynamicResource TitleBarFgBrush}" />
+      <Setter Property="HorizontalContentAlignment" Value="Center" />
+      <Setter Property="VerticalContentAlignment" Value="Center" />
+      <Setter Property="Cursor" Value="Hand" />
+    </Style>
+    <Style Selector="Button.caption-btn:pointerover /template/ ContentPresenter">
+      <Setter Property="Background" Value="{DynamicResource TitleBarHoverBrush}" />
+    </Style>
+    <Style Selector="Button.caption-btn:pressed">
+      <Setter Property="RenderTransform" Value="none" />
+    </Style>
+    <Style Selector="Button.caption-btn.close:pointerover /template/ ContentPresenter">
+      <Setter Property="Background" Value="#DC2626" />
+      <Setter Property="TextBlock.Foreground" Value="#FFFFFF" />
+    </Style>
+    <Style Selector="Button.caption-btn.close:pointerover">
+      <Setter Property="Foreground" Value="#FFFFFF" />
+    </Style>
+    <Style Selector="Button.caption-btn.close:pressed /template/ ContentPresenter">
+      <Setter Property="Background" Value="#B91C1C" />
+    </Style>
+  </Application.Styles>
+
+  <Application.Resources>
+    <ResourceDictionary>
+      <!-- Vector Icons (zero missing-emoji tofu boxes on Linux/WSL) -->
+      <StreamGeometry x:Key="IconFolder">M10 4H4c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V8c0-1.1-.9-2-2-2h-8l-2-2z</StreamGeometry>
+      <StreamGeometry x:Key="IconFolderOpen">M20 6h-8l-2-2H4c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V8c0-1.1-.9-2-2-2zm0 12H4V8h16v10z</StreamGeometry>
+      <StreamGeometry x:Key="IconFile">M14 2H6c-1.1 0-2 .9-2 2v16c0 1.1.9 2 2 2h12c1.1 0 2-.9 2-2V8l-6-6zm2 16H8v-2h8v2zm0-4H8v-2h8v2zm-3-5V3.5L18.5 9H13z</StreamGeometry>
+      <StreamGeometry x:Key="IconPlus">M19 13h-6v6h-2v-6H5v-2h6V5h2v6h6v2z</StreamGeometry>
+      <StreamGeometry x:Key="IconTrash">M6 19c0 1.1.9 2 2 2h8c1.1 0 2-.9 2-2V7H6v12zM19 4h-3.5l-1-1h-5l-1 1H5v2h14V4z</StreamGeometry>
+      <StreamGeometry x:Key="IconPlugin">M20.5 11H19V7c0-1.1-.9-2-2-2h-4V3.5a2.5 2.5 0 0 0-5 0V5H4c-1.1 0-1.99.9-1.99 2v3.8H3.5a2.7 2.7 0 0 1 0 5.4H2V20c0 1.1.9 2 2 2h3.8v-1.5a2.7 2.7 0 0 1 5.4 0V22H17c1.1 0 2-.9 2-2v-4h1.5a2.5 2.5 0 0 0 0-5z</StreamGeometry>
+      <StreamGeometry x:Key="IconSettings">M19.14 12.94c.04-.31.06-.63.06-.94s-.02-.63-.06-.94l2.03-1.58a.49.49 0 0 0 .12-.61l-1.92-3.32a.49.49 0 0 0-.59-.22l-2.39.96a7.03 7.03 0 0 0-1.62-.94l-.36-2.54a.48.48 0 0 0-.48-.41h-3.84a.48.48 0 0 0-.48.41l-.36 2.54c-.59.24-1.13.56-1.62.94l-2.39-.96a.49.49 0 0 0-.59.22L2.74 8.87a.48.48 0 0 0 .12.61l2.03 1.58c-.04.31-.06.63-.06.94s.02.63.06.94l-2.03 1.58a.49.49 0 0 0-.12.61l1.92 3.32c.12.22.37.29.59.22l2.39-.96c.49.38 1.03.7 1.62.94l.36 2.54c.05.24.24.41.48.41h3.84c.24 0 .44-.17.48-.41l.36-2.54c.59-.24 1.13-.56 1.62-.94l2.39.96c.22.08.47 0 .59-.22l1.92-3.32a.49.49 0 0 0-.12-.61l-2.03-1.58zM12 15.6A3.6 3.6 0 1 1 12 8.4a3.6 3.6 0 0 1 0 7.2z</StreamGeometry>
+      <StreamGeometry x:Key="IconAppBrand">M12 2L3 7v10l9 5 9-5V7l-9-5zm0 2.3L18.6 8 12 11.7 5.4 8 12 4.3zM5 9.8l6 3.4v6.5l-6-3.3V9.8zm8 9.9v-6.5l6-3.4v6.6l-6 3.3z</StreamGeometry>
+
+      <ResourceDictionary.ThemeDictionaries>
+        <ResourceDictionary x:Key="Dark">
+          <SolidColorBrush x:Key="WindowBorderBrush" Color="#2A3649" />
+          <SolidColorBrush x:Key="TitleBarBgBrush" Color="#0B1120" />
+          <SolidColorBrush x:Key="TitleBarFgBrush" Color="#CBD5E1" />
+          <SolidColorBrush x:Key="TitleBarHoverBrush" Color="#1E293B" />
+          <SolidColorBrush x:Key="AppBackgroundBrush" Color="#0F172A" />
+          <SolidColorBrush x:Key="PanelBackgroundBrush" Color="#172033" />
+          <SolidColorBrush x:Key="SurfaceSubtleBrush" Color="#131C2E" />
+          <SolidColorBrush x:Key="CardBackgroundBrush" Color="#1E293B" />
+          <SolidColorBrush x:Key="CardHoverBrush" Color="#27364F" />
+          <SolidColorBrush x:Key="CardBorderBrush" Color="#2B3A52" />
+          <SolidColorBrush x:Key="DividerBrush" Color="#243044" />
+          <SolidColorBrush x:Key="MutedTextBrush" Color="#94A3B8" />
+          <SolidColorBrush x:Key="AccentPrimaryBrush" Color="#2563EB" />
+          <SolidColorBrush x:Key="AccentPrimaryHoverBrush" Color="#1D4ED8" />
+          <SolidColorBrush x:Key="TerminalBgBrush" Color="#090D16" />
+          <SolidColorBrush x:Key="TerminalHeaderBrush" Color="#101726" />
+          <SolidColorBrush x:Key="TerminalHeaderFgBrush" Color="#F8FAFC" />
+          <SolidColorBrush x:Key="TerminalMutedFgBrush" Color="#94A3B8" />
+          <SolidColorBrush x:Key="TerminalBtnBgBrush" Color="#263348" />
+          <SolidColorBrush x:Key="TerminalBtnFgBrush" Color="#F8FAFC" />
+          <SolidColorBrush x:Key="TerminalItemHoverBrush" Color="#14FFFFFF" />
+          <SolidColorBrush x:Key="TerminalItemSelectBrush" Color="#282563EB" />
+          <SolidColorBrush x:Key="TerminalOutputBrush" Color="#E2E8F0" />
+          <SolidColorBrush x:Key="TerminalCommandBrush" Color="#38BDF8" />
+          <SolidColorBrush x:Key="TerminalInfoBrush" Color="#93C5FD" />
+          <SolidColorBrush x:Key="TerminalSuccessBrush" Color="#4ADE80" />
+          <SolidColorBrush x:Key="TerminalWarnBrush" Color="#FBBF24" />
+          <SolidColorBrush x:Key="TerminalErrorBrush" Color="#F87171" />
+          <SolidColorBrush x:Key="TerminalFgBrush" Color="#D1FAE5" />
+          <SolidColorBrush x:Key="ModalOverlayBrush" Color="#A0000000" />
+        </ResourceDictionary>
+        <ResourceDictionary x:Key="Light">
+          <SolidColorBrush x:Key="WindowBorderBrush" Color="#CBD5E1" />
+          <SolidColorBrush x:Key="TitleBarBgBrush" Color="#E2E8F0" />
+          <SolidColorBrush x:Key="TitleBarFgBrush" Color="#334155" />
+          <SolidColorBrush x:Key="TitleBarHoverBrush" Color="#CBD5E1" />
+          <SolidColorBrush x:Key="AppBackgroundBrush" Color="#F1F5F9" />
+          <SolidColorBrush x:Key="PanelBackgroundBrush" Color="#FFFFFF" />
+          <SolidColorBrush x:Key="SurfaceSubtleBrush" Color="#F8FAFC" />
+          <SolidColorBrush x:Key="CardBackgroundBrush" Color="#FFFFFF" />
+          <SolidColorBrush x:Key="CardHoverBrush" Color="#EFF6FF" />
+          <SolidColorBrush x:Key="CardBorderBrush" Color="#CBD5E1" />
+          <SolidColorBrush x:Key="DividerBrush" Color="#E2E8F0" />
+          <SolidColorBrush x:Key="MutedTextBrush" Color="#64748B" />
+          <SolidColorBrush x:Key="AccentPrimaryBrush" Color="#2563EB" />
+          <SolidColorBrush x:Key="AccentPrimaryHoverBrush" Color="#1D4ED8" />
+          <SolidColorBrush x:Key="TerminalBgBrush" Color="#F3F6FA" />
+          <SolidColorBrush x:Key="TerminalHeaderBrush" Color="#E7EDF5" />
+          <SolidColorBrush x:Key="TerminalHeaderFgBrush" Color="#0F172A" />
+          <SolidColorBrush x:Key="TerminalMutedFgBrush" Color="#475569" />
+          <SolidColorBrush x:Key="TerminalBtnBgBrush" Color="#D8E1EE" />
+          <SolidColorBrush x:Key="TerminalBtnFgBrush" Color="#1E293B" />
+          <SolidColorBrush x:Key="TerminalItemHoverBrush" Color="#120F172A" />
+          <SolidColorBrush x:Key="TerminalItemSelectBrush" Color="#222563EB" />
+          <SolidColorBrush x:Key="TerminalOutputBrush" Color="#1E293B" />
+          <SolidColorBrush x:Key="TerminalCommandBrush" Color="#0369A1" />
+          <SolidColorBrush x:Key="TerminalInfoBrush" Color="#2563EB" />
+          <SolidColorBrush x:Key="TerminalSuccessBrush" Color="#15803D" />
+          <SolidColorBrush x:Key="TerminalWarnBrush" Color="#B45309" />
+          <SolidColorBrush x:Key="TerminalErrorBrush" Color="#DC2626" />
+          <SolidColorBrush x:Key="TerminalFgBrush" Color="#1E293B" />
+          <SolidColorBrush x:Key="ModalOverlayBrush" Color="#66000000" />
+        </ResourceDictionary>
+      </ResourceDictionary.ThemeDictionaries>
+    </ResourceDictionary>
+  </Application.Resources>
+</Application>

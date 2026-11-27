@@ -1,0 +1,24 @@
+# .NET / Avalonia build outputs
+bin/
+obj/
+*.user
+*.suo
+.vs/
+.idea/
+
+# Python caches
+__pycache__/
+*.py[cod]
+*$py.class
+
+# Packaging artifacts & reference APK
+*.deb
+/DNA-Android.apk
+/packaging/stage/
+/packaging/*.tmp
+
+# OS / Editor temp files
+.DS_Store
+Thumbs.db
+*~
+*.swp

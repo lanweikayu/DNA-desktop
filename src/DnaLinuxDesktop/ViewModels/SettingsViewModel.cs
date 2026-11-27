@@ -1,0 +1,92 @@
+using CommunityToolkit.Mvvm.ComponentModel;
+using CommunityToolkit.Mvvm.Input;
+using DnaLinuxDesktop.Services;
+
+namespace DnaLinuxDesktop.ViewModels;
+
+public partial class SettingsViewModel : ObservableObject
+{
+    private readonly Action _onBack;
+
+    public LocalizationService L => LocalizationService.Instance;
+
+    public string[] ThemeOptions { get; } = { "Dark", "Light", "System" };
+    public string[] LanguageOptions { get; } = { "zh-CN", "en-US" };
+    public string[] ErofsModeOptions { get; } = { "lz4hc", "lz4", "lzma" };
+
+    [ObservableProperty] private string _selectedTheme = "Dark";
+    [ObservableProperty] private string _selectedLanguage = "zh-CN";
+    [ObservableProperty] private double _terminalFontSize = 12;
+    [ObservableProperty] private int _defaultBrLevel = 3;
+    [ObservableProperty] private string _defaultErofsMode = "lz4hc";
+    [ObservableProperty] private int _defaultErofsLevel = 8;
+    [ObservableProperty] private int _defaultZstdLevel = 3;
+    [ObservableProperty] private string _defaultSuperGroup = "qti_dynamic_partitions";
+    [ObservableProperty] private double _defaultSuperSizeGb = 8.5;
+
+    public string ProjectsRootDir => AppPaths.ProjectsRootDir;
+    public string ConfigDir => AppPaths.ConfigDir;
+
+    private bool _loading;
+
+    public SettingsViewModel(Action onBack)
+    {
+        _onBack = onBack;
+        LoadFromService();
+    }
+
+    public void LoadFromService()
+    {
+        _loading = true;
+        var s = SettingsService.Instance.Current;
+        SelectedTheme = s.Theme;
+        SelectedLanguage = s.Language;
+        TerminalFontSize = s.TerminalFontSize;
+        DefaultBrLevel = s.DefaultBrLevel;
+        DefaultErofsMode = s.DefaultErofsMode;
+        DefaultErofsLevel = s.DefaultErofsLevel;
+        DefaultZstdLevel = s.DefaultZstdLevel;
+        DefaultSuperGroup = s.DefaultSuperGroup;
+        DefaultSuperSizeGb = s.DefaultSuperSizeGb;
+        _loading = false;
+    }
+
+    private void Persist()
+    {
+        if (_loading) return;
+        var s = SettingsService.Instance.Current;
+        s.Theme = SelectedTheme;
+        s.Language = SelectedLanguage;
+        s.TerminalFontSize = TerminalFontSize;
+        s.DefaultBrLevel = DefaultBrLevel;
+        s.DefaultErofsMode = DefaultErofsMode;
+        s.DefaultErofsLevel = DefaultErofsLevel;
+        s.DefaultZstdLevel = DefaultZstdLevel;
+        s.DefaultSuperGroup = string.IsNullOrWhiteSpace(DefaultSuperGroup) ? "qti_dynamic_partitions" : DefaultSuperGroup.Trim();
+        s.DefaultSuperSizeGb = DefaultSuperSizeGb > 0 ? DefaultSuperSizeGb : 8.5;
+        TerminalLogService.Instance.FontSize = TerminalFontSize;
+        SettingsService.Instance.Save();
+    }
+
+    partial void OnSelectedThemeChanged(string value) => Persist();
+    partial void OnSelectedLanguageChanged(string value) => Persist();
+    partial void OnTerminalFontSizeChanged(double value) => Persist();
+    partial void OnDefaultBrLevelChanged(int value) => Persist();
+    partial void OnDefaultErofsModeChanged(string value) => Persist();
+    partial void OnDefaultErofsLevelChanged(int value) => Persist();
+    partial void OnDefaultZstdLevelChanged(int value) => Persist();
+    partial void OnDefaultSuperGroupChanged(string value) => Persist();
+    partial void OnDefaultSuperSizeGbChanged(double value) => Persist();
+
+    [RelayCommand]
+    private void ResetDefaults()
+    {
+        SettingsService.Instance.ResetDefaults();
+        LoadFromService();
+        TerminalLogService.Instance.FontSize = TerminalFontSize;
+        TerminalLogService.Instance.Info("已恢复默认设置");
+    }
+
+    [RelayCommand]
+    private void GoBack() => _onBack();
+}

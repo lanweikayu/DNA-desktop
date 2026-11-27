@@ -1,0 +1,1078 @@
+#!/usr/bin/env python3
+"""
+DNA-linux-desktop Unified Core Engine CLI.
+Implements all unpacking, repacking, super, payload, and conversion algorithms
+reverse-engineered from DNA-Android via IDA Pro, adapted to Linux x86_64 toolchains.
+
+IMPORTANT: Never redirects subprocess output to /dev/null or null so every tool's
+stdout and stderr stream live into the desktop terminal pane for diagnostics.
+"""
+import argparse
+import glob
+import json
+import math
+import os
+import re
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+from typing import List, Optional, Tuple
+
+# Ensure line-buffered UTF-8 streaming output
+try:
+    sys.stdout.reconfigure(line_buffering=True, encoding="utf-8", errors="replace")
+    sys.stderr.reconfigure(line_buffering=True, encoding="utf-8", errors="replace")
+except Exception:
+    pass
+
+ENGINE_DIR = os.path.dirname(os.path.abspath(__file__))
+if ENGINE_DIR not in sys.path:
+    sys.path.insert(0, ENGINE_DIR)
+
+import fspatch as fspatch_mod
+import gettype as gettype_mod
+import imgextractor
+import lpunpack as lpunpack_mod
+import payload_dumper
+import sdat2img as sdat_mod
+
+
+def get_tools_dir() -> str:
+    env_dir = os.environ.get("DNA_TOOLS_DIR")
+    if env_dir and os.path.isdir(env_dir):
+        return env_dir
+    candidate = os.path.abspath(os.path.join(ENGINE_DIR, "..", "tools"))
+    if os.path.isdir(candidate):
+        return candidate
+    if os.path.isdir("/usr/local/DNA/tools"):
+        return "/usr/local/DNA/tools"
+    return candidate
+
+
+def resolve_tool(name: str) -> str:
+    tools_dir = get_tools_dir()
+    local_bin = os.path.join(tools_dir, name)
+    if os.path.isfile(local_bin) and os.access(local_bin, os.X_OK):
+        return local_bin
+    sys_bin = shutil.which(name)
+    if sys_bin:
+        return sys_bin
+    return local_bin
+
+
+def run_cmd(cmd: List[str], cwd: Optional[str] = None, check: bool = True) -> int:
+    """Execute a subprocess and stream all stdout/stderr live (NEVER > /dev/null)."""
+    env = os.environ.copy()
+    tools_dir = get_tools_dir()
+    env["PATH"] = f"{tools_dir}:{env.get('PATH', '')}"
+    print(f"$ {' '.join(cmd)}", flush=True)
+    proc = subprocess.Popen(
+        cmd,
+        cwd=cwd,
+        env=env,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        bufsize=1,
+    )
+    assert proc.stdout is not None
+    for line in proc.stdout:
+        sys.stdout.write(line)
+        sys.stdout.flush()
+    rc = proc.wait()
+    if check and rc != 0:
+        raise RuntimeError(f"命令执行失败 (退出码 {rc}): {' '.join(cmd)}")
+    return rc
+
+
+def get_dir_size(path: str) -> int:
+    """Exact DNA-Android get_size algorithm + safe minimum overhead."""
+    size = 0
+    for root, _dirs, files in os.walk(path):
+        for fname in files:
+            fp = os.path.join(root, fname)
+            if not os.path.islink(fp):
+                try:
+                    size += os.path.getsize(fp)
+                except OSError:
+                    pass
+    # DNA-Android: spare_size = size // 100; if spare_size < 1MB: spare_size = 1MB
+    # Add extra safety cushion for ext4 metadata overhead on very small partitions
+    spare = max(size // 10, 8 * 1024 * 1024)
+    return size + spare
+
+
+def read_info_lines(info_path: str) -> List[str]:
+    if not os.path.isfile(info_path):
+        return []
+    with open(info_path, "r", encoding="utf-8", errors="ignore") as f:
+        return [l.strip() for l in f.readlines() if l.strip()]
+
+
+def get_project_dirs(project_dir: str) -> Tuple[str, str, str, str]:
+    """Return (input_dir, decomp_dir, out_dir, config_dir) and ensure they exist."""
+    project_dir = os.path.abspath(project_dir)
+    input_dir = os.path.join(project_dir, "input")
+    decomp_dir = os.path.join(project_dir, "decomp")
+    out_dir = os.path.join(project_dir, "out")
+    config_dir = os.path.join(decomp_dir, "config")
+    for d in (input_dir, decomp_dir, out_dir, config_dir):
+        os.makedirs(d, exist_ok=True)
+    return input_dir, decomp_dir, out_dir, config_dir
+
+
+def _safe_rmtree(path: str) -> None:
+    """Remove a directory tree (or file/symlink) cleanly, even if entries are read-only."""
+    if not os.path.lexists(path):
+        return
+    if os.path.islink(path) or not os.path.isdir(path):
+        os.unlink(path)
+        return
+
+    try:
+        os.chmod(path, os.stat(path).st_mode | 0o700)
+    except OSError:
+        pass
+    for root, dirs, files in os.walk(path, topdown=True, followlinks=False):
+        try:
+            os.chmod(root, os.stat(root).st_mode | 0o700)
+        except OSError:
+            pass
+        for d in dirs:
+            dp = os.path.join(root, d)
+            if not os.path.islink(dp):
+                try:
+                    os.chmod(dp, os.stat(dp).st_mode | 0o700)
+                except OSError:
+                    pass
+        for f in files:
+            fp = os.path.join(root, f)
+            if not os.path.islink(fp):
+                try:
+                    os.chmod(fp, os.stat(fp).st_mode | 0o600)
+                except OSError:
+                    pass
+    shutil.rmtree(path)
+
+
+def _clean_previous_decomp(decomp_dir: str, cfg_dir: str, label: str) -> None:
+    """Wipe previous unpacked directory and stale permission configs for a full clean re-unpack."""
+    target_dir = os.path.join(decomp_dir, label)
+    if os.path.lexists(target_dir):
+        print(f"> 清理旧分解目录: {target_dir}", flush=True)
+        _safe_rmtree(target_dir)
+    for suffix in ("_fs_config", "_file_contexts", "_info", "_fs_options", "_space_size"):
+        cfg_file = os.path.join(cfg_dir, f"{label}{suffix}")
+        if os.path.lexists(cfg_file):
+            try:
+                os.chmod(cfg_file, 0o644)
+            except OSError:
+                pass
+            os.unlink(cfg_file)
+
+
+def _normalize_extracted_configs(decomp_dir: str, label: str, img_size: int) -> None:
+    """Ensure decomp/config/{label}_fs_config, {label}_file_contexts, {label}_info all exist cleanly."""
+    cfg_dir = os.path.join(decomp_dir, "config")
+    os.makedirs(cfg_dir, exist_ok=True)
+    info_file = os.path.join(cfg_dir, f"{label}_info")
+    imgextractor.appendf(str(img_size), info_file)
+    fs_cfg = os.path.join(cfg_dir, f"{label}_fs_config")
+    file_ctx = os.path.join(cfg_dir, f"{label}_file_contexts")
+    part_dir = os.path.join(decomp_dir, label)
+    if os.path.isdir(part_dir):
+        if not os.path.isfile(fs_cfg):
+            fspatch_mod.fspatch(part_dir, fs_cfg)
+        if not os.path.isfile(file_ctx):
+            fspatch_mod.filepatch(part_dir, file_ctx)
+
+
+def extract_img_file(img_path: str, project_dir: str, delete_src: bool = False) -> None:
+    """
+    Exact DNA-Android extract_img algorithm adapted to DNA_xx/{input,decomp,out}:
+    - Source img resides in DNA_xx/input
+    - Unpacked filesystems/kernel & config/ are written into DNA_xx/decomp
+    - Super partitions extracted as .img are placed into DNA_xx/input
+    """
+    input_dir, decomp_dir, _out_dir, cfg_dir = get_project_dirs(project_dir)
+    img_path = img_path if os.path.isabs(img_path) else os.path.join(input_dir, img_path)
+    img_path = os.path.abspath(img_path)
+    if not os.path.isfile(img_path):
+        raise FileNotFoundError(f"镜像文件不存在: {img_path}")
+
+    label = os.path.splitext(os.path.basename(img_path))[0]
+    img_type = gettype_mod.gettype(img_path)
+    target_dir = os.path.join(decomp_dir, label)
+    info_file = os.path.join(cfg_dir, f"{label}_info")
+
+    if img_type == "sparse":
+        print(f"> 检测到 Sparse 镜像，开始转换为 Raw: {os.path.basename(img_path)}", flush=True)
+        raw_tmp = img_path + ".raw"
+        run_cmd([resolve_tool("simg2img"), img_path, raw_tmp])
+        shutil.move(raw_tmp, img_path)
+        img_type = gettype_mod.gettype(img_path)
+        print(f"> 转换完成，识别内部格式: {img_type}", flush=True)
+
+    img_size = os.path.getsize(img_path)
+
+    if img_type == "ext":
+        print(f"> 开始分解: {label}.img <ext>", flush=True)
+        _clean_previous_decomp(decomp_dir, cfg_dir, label)
+        extractor = imgextractor.Extractor()
+        extractor.main(img_path, decomp_dir)
+        print(f"> 分解完成: {target_dir}", flush=True)
+
+    elif img_type == "erofs":
+        print(f"> 开始分解: {label}.img <erofs>", flush=True)
+        _clean_previous_decomp(decomp_dir, cfg_dir, label)
+        run_cmd([resolve_tool("extract.erofs"), "-i", img_path, "-o", decomp_dir, "-x", "-f"])
+        _normalize_extracted_configs(decomp_dir, label, img_size)
+        print(f"> 分解完成: {target_dir}", flush=True)
+
+    elif img_type == "f2fs":
+        print(f"> 开始分解: {label}.img <f2fs>", flush=True)
+        _clean_previous_decomp(decomp_dir, cfg_dir, label)
+        run_cmd([resolve_tool("extract.f2fs"), "-o", decomp_dir, img_path])
+        _normalize_extracted_configs(decomp_dir, label, img_size)
+        file_ctx = os.path.join(cfg_dir, f"{label}_file_contexts")
+        if os.path.isdir(target_dir) and os.path.isfile(file_ctx):
+            fspatch_mod.filepatch(target_dir, file_ctx, for_f2fs=True)
+        print(f"> 分解完成: {target_dir}", flush=True)
+
+    elif img_type == "super":
+        print(f"> 正在解析: {label}.img <super>", flush=True)
+        lpunpack_mod.extract_super_partitions(img_path, input_dir, partition_names=None, slot_a_only=True)
+        print(f"> super 分解完成，分区镜像位于: {input_dir}", flush=True)
+
+    elif img_type == "kernel":
+        print(f"> 开始分解: {label}.img <kernel>", flush=True)
+        _clean_previous_decomp(decomp_dir, cfg_dir, label)
+        os.makedirs(target_dir, exist_ok=True)
+        copied_boot = os.path.join(target_dir, f"{label}.img")
+        shutil.copy2(img_path, copied_boot)
+        run_cmd([resolve_tool("magiskboot"), "unpack", "-h", f"{label}.img"], cwd=target_dir)
+
+        ramdisk_cpio = os.path.join(target_dir, "ramdisk.cpio")
+        ramdisk_type = "raw"
+        if os.path.isfile(ramdisk_cpio):
+            ramdisk_type = gettype_mod.decompres(ramdisk_cpio)
+            print(f"> ramdisk 压缩格式: {ramdisk_type}", flush=True)
+            if ramdisk_type != "raw":
+                decomp_out = f"ramdisk.cpio.{ramdisk_type}"
+                run_cmd([resolve_tool("magiskboot"), "decompress", "ramdisk.cpio", decomp_out], cwd=target_dir)
+                shutil.move(os.path.join(target_dir, decomp_out), ramdisk_cpio)
+
+            ramdisk_dir = os.path.join(target_dir, "ramdisk")
+            os.makedirs(ramdisk_dir, exist_ok=True)
+            cpio_bin = resolve_tool("cpio")
+            run_cmd([cpio_bin, "-d", "-F", "../ramdisk.cpio", "-i"], cwd=ramdisk_dir, check=False)
+            backup_dir = os.path.join(ramdisk_dir, ".backup")
+            if os.path.isdir(backup_dir):
+                run_cmd(["chmod", "-R", "+rw", backup_dir], check=False)
+
+        imgextractor.appendf(f"kernel\n{ramdisk_type}", info_file)
+        print(f"> 分解完成: {target_dir}", flush=True)
+
+    else:
+        raise ValueError(f"不支持分解的镜像格式: {os.path.basename(img_path)} <{img_type}>")
+
+    if delete_src and os.path.isfile(img_path):
+        print(f"> 删除源文件: {img_path}", flush=True)
+        os.remove(img_path)
+
+
+def command_extract(files: List[str], project_dir: str, delete_src: bool = False) -> None:
+    """Exact DNA-Android command_extract: reads from DNA_xx/input, unpacks into DNA_xx/decomp."""
+    input_dir, _decomp_dir, _out_dir, _cfg_dir = get_project_dirs(project_dir)
+    for raw_name in files:
+        fname = raw_name.strip()
+        if not fname:
+            continue
+        full_path = fname if os.path.isabs(fname) else os.path.join(input_dir, fname)
+
+        if full_path.endswith(".br"):
+            print(f"> 开始分解 BR: {os.path.basename(full_path)}", flush=True)
+            run_cmd([resolve_tool("brotli"), "-df", full_path])
+            dat_path = full_path.rsplit(".", 1)[0]
+            if not os.path.isfile(dat_path):
+                raise RuntimeError(f"Brotli 解压失败，未生成 {dat_path}")
+            if delete_src and os.path.isfile(full_path):
+                os.remove(full_path)
+            full_path = dat_path
+
+        if full_path.endswith(".dat"):
+            if os.path.isfile(full_path + ".1"):
+                print(f"> 检测到分段 DAT，正在合并: {os.path.basename(full_path)}", flush=True)
+                with open(full_path, "ab") as dst:
+                    for idx in range(1, 100):
+                        seg = f"{full_path}.{idx}"
+                        if not os.path.isfile(seg):
+                            break
+                        with open(seg, "rb") as src_seg:
+                            shutil.copyfileobj(src_seg, dst)
+                        os.remove(seg)
+
+            base_prefix = full_path.rsplit(".", 2)[0]
+            transfer_list = base_prefix + ".transfer.list"
+            if not os.path.isfile(transfer_list):
+                raise FileNotFoundError(f"{os.path.basename(transfer_list)} 丢失，无法完成 DAT 分解")
+            out_img = base_prefix + ".img"
+            print(f"> 开始分解 DAT: {os.path.basename(full_path)} -> {os.path.basename(out_img)}", flush=True)
+            sdat_mod.sdat2img(transfer_list, full_path, out_img)
+            if delete_src:
+                for rem in (full_path, transfer_list, base_prefix + ".patch.dat"):
+                    if os.path.isfile(rem):
+                        os.remove(rem)
+            full_path = out_img
+
+        extract_img_file(full_path, project_dir, delete_src=delete_src)
+
+
+def _pack_kernel(source_dir: str, project_dir: str, out_dir: str, label: str, ramdisk_type: str) -> str:
+    """Exact DNA-Android kernel/boot repacking algorithm."""
+    print(f"> 开始合成：{label}.img <kernel>", flush=True)
+    ramdisk_dir = os.path.join(source_dir, "ramdisk")
+    if os.path.isdir(ramdisk_dir):
+        cpio_bin = resolve_tool("cpio")
+        # Exact DNA-Android command: find | sed 1d | cpio -H newc -R 0:0 -o -F ../ramdisk-new.cpio
+        cmd = f"find . | sed '1d' | sed 's|^\\./||' | \"{cpio_bin}\" -H newc -R 0:0 -o -F ../ramdisk-new.cpio"
+        run_cmd(["bash", "-c", cmd], cwd=ramdisk_dir)
+        new_cpio = os.path.join(source_dir, "ramdisk-new.cpio")
+        orig_cpio = os.path.join(source_dir, "ramdisk.cpio")
+        if os.path.isfile(new_cpio):
+            if ramdisk_type and ramdisk_type != "raw":
+                run_cmd([resolve_tool("magiskboot"), f"compress={ramdisk_type}", "ramdisk-new.cpio"], cwd=source_dir)
+                matches = [p for p in glob.glob(os.path.join(source_dir, "ramdisk-new.cpio.*"))]
+                if matches:
+                    if os.path.isfile(orig_cpio):
+                        os.remove(orig_cpio)
+                    shutil.move(matches[0], orig_cpio)
+                    if os.path.isfile(new_cpio):
+                        os.remove(new_cpio)
+                else:
+                    shutil.move(new_cpio, orig_cpio)
+            else:
+                shutil.move(new_cpio, orig_cpio)
+
+    run_cmd([resolve_tool("magiskboot"), "repack", f"{label}.img"], cwd=source_dir)
+    new_boot = os.path.join(source_dir, "new-boot.img")
+    if not os.path.isfile(new_boot):
+        raise RuntimeError("magiskboot repack 失败，未生成 new-boot.img")
+    out_img = os.path.join(out_dir, f"{label}.img")
+    shutil.move(new_boot, out_img)
+    print(f"> 打包完成，文件位于：{out_img}", flush=True)
+    return out_img
+
+
+def repack_directory(
+    dir_name: str,
+    project_dir: str,
+    fs_type: str = "ext4",
+    out_type: str = "img",
+    rw_mode: int = 1,
+    auto_size: int = 1,
+    sparse_fmt: int = 0,
+    br_level: int = 3,
+    erofs_mode: str = "lz4hc",
+    erofs_level: int = 8,
+    f2fs_compress: int = 1,
+    compress_ext4: int = 0,
+) -> str:
+    """
+    Repack a directory inside DNA_xx/decomp into DNA_xx/out (IMG, DAT, or BR).
+    """
+    _input_dir, decomp_dir, out_dir, cfg_dir = get_project_dirs(project_dir)
+    source_dir = dir_name if os.path.isabs(dir_name) else os.path.join(decomp_dir, dir_name)
+    if not os.path.isdir(source_dir):
+        raise FileNotFoundError(f"待打包目录不存在: {source_dir}")
+
+    label = os.path.basename(source_dir.rstrip("/"))
+    out_img = os.path.join(out_dir, f"{label}.img")
+    if os.path.isfile(out_img):
+        os.remove(out_img)
+
+    info_file = os.path.join(cfg_dir, f"{label}_info")
+    info_lines = read_info_lines(info_file)
+
+    # Check if this directory is an unpacked kernel/boot image
+    if info_lines and info_lines[0] == "kernel":
+        if out_type != "img":
+            raise ValueError(f"内核镜像 {label} 仅支持合成为 IMG 格式")
+        ramdisk_type = info_lines[1] if len(info_lines) > 1 else "raw"
+        return _pack_kernel(source_dir, project_dir, out_dir, label, ramdisk_type)
+
+    fsconfig = os.path.join(cfg_dir, f"{label}_fs_config")
+    contexts = os.path.join(cfg_dir, f"{label}_file_contexts")
+
+    # Patch fs_config & file_contexts (creates defaults if missing, preserves existing permissions)
+    print(f"> 正在同步权限配置: {label}_fs_config & {label}_file_contexts", flush=True)
+    inode_count = fspatch_mod.fspatch(source_dir, fsconfig) + 12
+    inode_count = max(inode_count, 128)
+    fspatch_mod.filepatch(source_dir, contexts, for_f2fs=(fs_type == "f2fs"))
+
+    if fs_type == "ext4":
+        print(f"> 开始合成：{label}.img <ext4>", flush=True)
+        # System-as-root check matching DNA-Android
+        if label == "system" and os.path.isfile(os.path.join(source_dir, "system", "build.prop")):
+            mount_point = "/"
+        else:
+            mount_point = f"/{label}"
+
+        orig_size = 0
+        if info_lines and info_lines[0].isdigit():
+            orig_size = int(info_lines[0])
+        if auto_size == 1 or orig_size <= 0:
+            target_size = get_dir_size(source_dir)
+        else:
+            target_size = max(orig_size, get_dir_size(source_dir))
+
+        block_size = 4096
+        blocks = math.ceil(target_size / block_size)
+        mke2fs_cmd = [
+            resolve_tool("mke2fs"),
+            "-O",
+            "^has_journal,^metadata_csum,extent,huge_file,^flex_bg,^64bit,uninit_bg,dir_nlink,extra_isize",
+            "-t",
+            "ext4",
+            "-b",
+            str(block_size),
+            "-L",
+            label,
+            "-I",
+            "256",
+            "-M",
+            mount_point,
+            "-N",
+            str(inode_count),
+            "-m",
+            "0",
+            "-F",
+            out_img,
+            str(blocks),
+        ]
+        try:
+            run_cmd(mke2fs_cmd)
+            e2fsdroid_cmd = [
+                resolve_tool("e2fsdroid"),
+                "-e",
+                "-T",
+                "1230768000",
+                "-C",
+                fsconfig,
+                "-S",
+                contexts,
+                "-f",
+                source_dir,
+                "-a",
+                mount_point,
+            ]
+            if rw_mode == 0:
+                e2fsdroid_cmd.append("-s")
+            e2fsdroid_cmd.append(out_img)
+            run_cmd(e2fsdroid_cmd)
+            if compress_ext4 == 1:
+                print(f"> 压缩 EXT4 镜像空间: {label}.img", flush=True)
+                run_cmd([resolve_tool("resize2fs"), "-M", out_img])
+        except Exception:
+            if os.path.isfile(out_img):
+                os.remove(out_img)
+            raise
+
+    elif fs_type == "erofs":
+        print(f"> 开始合成: {label}.img <erofs>", flush=True)
+        z_arg = f"-z{erofs_mode}" if erofs_mode == "lz4" else f"-z{erofs_mode},{erofs_level}"
+        mkerofs_cmd = [
+            resolve_tool("mkfs.erofs"),
+            "-T",
+            "1230768000",
+            z_arg,
+            f"--mount-point=/{label}",
+            f"--fs-config-file={fsconfig}",
+            f"--file-contexts={contexts}",
+            out_img,
+            source_dir,
+        ]
+        try:
+            run_cmd(mkerofs_cmd)
+        except Exception:
+            if os.path.isfile(out_img):
+                os.remove(out_img)
+            raise
+
+    elif fs_type == "f2fs":
+        print(f"> 开始合成: {label}.img <f2fs>", flush=True)
+        # F2FS requires minimum ~52MB for valid Android layout with project_quota+compression
+        f2size = max(get_dir_size(source_dir) + 18489344, 67108864)
+        # Align to 4096
+        f2size = math.ceil(f2size / 4096) * 4096
+        run_cmd(["truncate", "-s", str(f2size), out_img])
+        mkf2fs_cmd = [
+            resolve_tool("mkfs.f2fs"),
+            "-f",
+            "-g",
+            "android",
+            "-l",
+            label,
+            "-O",
+            "project_quota,extra_attr",
+            "-O",
+            "compression,extra_attr",
+            "-O",
+            "ro",
+            "-w",
+            "4096",
+            out_img,
+        ]
+        sload_cmd = [
+            resolve_tool("sload.f2fs"),
+            "-T",
+            "1230768000",
+            "-C",
+            fsconfig,
+            "-s",
+            contexts,
+            "-f",
+            source_dir,
+            "-t",
+            f"/{label}",
+        ]
+        if f2fs_compress:
+            sload_cmd.append("-c")
+        sload_cmd.append(out_img)
+        try:
+            run_cmd(mkf2fs_cmd)
+            run_cmd(sload_cmd)
+        except Exception:
+            if os.path.isfile(out_img):
+                os.remove(out_img)
+            raise
+    else:
+        raise ValueError(f"不支持的文件系统打包方式: {fs_type}")
+
+    if not os.path.isfile(out_img):
+        raise RuntimeError(f"打包失败，未生成镜像文件: {out_img}")
+
+    # Post-processing: raw/sparse IMG, or DAT, or BR
+    if out_type == "img":
+        if sparse_fmt == 1:
+            print(f"> 转换为 Sparse 线刷格式: {label}.img", flush=True)
+            s_tmp = out_img + ".s"
+            run_cmd([resolve_tool("img2simg"), out_img, s_tmp])
+            shutil.move(s_tmp, out_img)
+        print(f"> 打包完成，文件位于：{out_img}", flush=True)
+        return out_img
+
+    # For DAT or BR: must convert raw img -> sparse first, then img2sdat
+    s_tmp = out_img + ".s"
+    print(f"> 转换为 Sparse 中间格式: {label}.img", flush=True)
+    run_cmd([resolve_tool("img2simg"), out_img, s_tmp])
+    os.remove(out_img)
+
+    print(f"> 开始转换: {label}.new.dat", flush=True)
+    newdat, transfer_list, patch_dat = sdat_mod.img2sdat(s_tmp, out_dir, label)
+    if os.path.isfile(s_tmp):
+        os.remove(s_tmp)
+
+    if out_type == "dat":
+        print(f"> 打包完成，文件位于：{newdat}", flush=True)
+        return newdat
+
+    if out_type == "br":
+        newbr = newdat + ".br"
+        print(f"> 开始转换: {label}.new.dat.br (压缩等级 {br_level})", flush=True)
+        run_cmd([resolve_tool("brotli"), "-q", str(br_level), "-o", newbr, "-f", newdat])
+        if os.path.isfile(newdat):
+            os.remove(newdat)
+        print(f"> 打包完成，文件位于：{newbr}", flush=True)
+        return newbr
+
+    raise ValueError(f"不支持的输出类型: {out_type}")
+
+
+def command_lpmake(
+    images: List[str],
+    project_dir: str,
+    super_type: str,
+    sparse_fmt: int,
+    super_size_gb: float,
+    super_group: str,
+) -> str:
+    """Exact DNA-Android command_lpmake algorithm: reads images from DNA_xx/input, outputs DNA_xx/out/super.img."""
+    input_dir, _decomp_dir, out_dir, _cfg_dir = get_project_dirs(project_dir)
+    out_super = os.path.join(out_dir, "super.img")
+
+    super_size = int(super_size_gb * 1073741824)
+    super_size = (super_size // 4096) * 4096
+
+    cmd = [resolve_tool("lpmake"), "--metadata-size", "65536", "--super-name", "super"]
+    if sparse_fmt == 1:
+        cmd.append("--sparse")
+
+    group_size = 0
+    part_args: List[str] = []
+    seen_names = set()
+
+    for raw_item in images:
+        fname = raw_item.strip()
+        if not fname:
+            continue
+        img_path = fname if os.path.isabs(fname) else os.path.join(input_dir, fname)
+        if not os.path.isfile(img_path):
+            raise FileNotFoundError(f"未发现镜像文件: {img_path}")
+        itype = gettype_mod.gettype(img_path)
+        if itype not in ("sparse", "erofs", "ext", "f2fs"):
+            raise ValueError(f"不支持打包进 super.img 的格式: {os.path.basename(img_path)} <{itype}>")
+        if itype == "sparse":
+            print(f"> 转换 Sparse 镜像为 Raw: {os.path.basename(img_path)}", flush=True)
+            tmp_raw = img_path + ".raw"
+            run_cmd([resolve_tool("simg2img"), img_path, tmp_raw])
+            shutil.move(tmp_raw, img_path)
+
+        base_name = os.path.splitext(os.path.basename(img_path))[0]
+        if base_name.endswith("_b"):
+            continue
+        part_name = base_name[:-2] if base_name.endswith("_a") else base_name
+        if part_name in seen_names:
+            continue
+        seen_names.add(part_name)
+
+        size_a = os.path.getsize(img_path)
+        if super_type == "AB":
+            img_b = os.path.join(input_dir, f"{part_name}_b.img")
+            part_args += [
+                "--partition",
+                f"{part_name}_a:none:{size_a}:{super_group}_a",
+                "--image",
+                f"{part_name}_a={img_path}",
+            ]
+            group_size += size_a
+            if os.path.isfile(img_b):
+                btype = gettype_mod.gettype(img_b)
+                if btype == "sparse":
+                    tmp_raw_b = img_b + ".raw"
+                    run_cmd([resolve_tool("simg2img"), img_b, tmp_raw_b])
+                    shutil.move(tmp_raw_b, img_b)
+                size_b = os.path.getsize(img_b)
+                part_args += [
+                    "--partition",
+                    f"{part_name}_b:none:{size_b}:{super_group}_b",
+                    "--image",
+                    f"{part_name}_b={img_b}",
+                ]
+                group_size += size_b
+            else:
+                part_args += ["--partition", f"{part_name}_b:none:0:{super_group}_b"]
+        elif super_type == "VAB":
+            part_args += [
+                "--partition",
+                f"{part_name}_a:none:{size_a}:{super_group}_a",
+                "--image",
+                f"{part_name}_a={img_path}",
+                "--partition",
+                f"{part_name}_b:none:0:{super_group}_b",
+            ]
+            group_size += size_a
+        else:  # A (a_only)
+            part_args += [
+                "--partition",
+                f"{part_name}:none:{size_a}:{super_group}",
+                "--image",
+                f"{part_name}={img_path}",
+            ]
+            group_size += size_a
+
+    if not part_args:
+        raise ValueError("未选择任何有效的分区镜像")
+    # Reserve 1MB for metadata overhead
+    if group_size + 1048576 > super_size:
+        raise ValueError(
+            f"所选镜像总大小 ({lpunpack_mod.format_size(group_size)}) 超过 super.img 总大小 ({super_size_gb} GB)，无法完成打包！"
+        )
+
+    cmd += ["--device", f"super:{super_size}"]
+    if super_type in ("AB", "VAB"):
+        cmd += [
+            "--metadata-slots",
+            "3",
+            "--group",
+            f"{super_group}_a:{super_size - 1048576}",
+            "--group",
+            f"{super_group}_b:{super_size - 1048576}",
+        ]
+        if super_type == "VAB":
+            cmd.append("--virtual-ab")
+    else:
+        cmd += [
+            "--metadata-slots",
+            "2",
+            "--group",
+            f"{super_group}:{super_size - 1048576}",
+        ]
+
+    cmd += part_args
+    cmd += ["-F", "--output", out_super]
+    print(f"> 开始合成：super.img (类型={super_type}, 格式={'sparse' if sparse_fmt else 'raw'}, 大小={super_size_gb}G)", flush=True)
+    run_cmd(cmd)
+    print(f"> 打包完成，文件位于：{out_super}", flush=True)
+    return out_super
+
+
+def command_img_simg(files: List[str], project_dir: str, delete_src: bool = False) -> None:
+    """Exact DNA-Android img_ov_simg.sh logic: reads from DNA_xx/input, writes to DNA_xx/out."""
+    input_dir, _decomp_dir, out_dir, _cfg_dir = get_project_dirs(project_dir)
+    for fname in files:
+        fname = fname.strip()
+        if not fname:
+            continue
+        src = fname if os.path.isabs(fname) else os.path.join(input_dir, fname)
+        bname = os.path.basename(src)
+        dst = os.path.join(out_dir, bname)
+        itype = gettype_mod.gettype(src)
+        if itype in ("ext", "erofs", "f2fs", "super"):
+            print(f"> Raw -> Sparse 开始转换：{bname} <{itype}>", flush=True)
+            run_cmd([resolve_tool("img2simg"), src, dst])
+        elif itype == "sparse":
+            print(f"> Sparse -> Raw 开始转换：{bname}", flush=True)
+            run_cmd([resolve_tool("simg2img"), src, dst])
+        else:
+            print(f"> 不支持转换：{bname} <{itype}>", flush=True)
+            continue
+        if delete_src and os.path.isfile(src):
+            print(f"> 删除源文件：{bname}", flush=True)
+            os.remove(src)
+        print(f"> 转换完成：{dst}", flush=True)
+
+
+def command_img_dat_br(
+    files: List[str], project_dir: str, out_type: str, br_level: int = 3, delete_src: bool = False
+) -> None:
+    """Exact DNA-Android command_convert logic: reads from DNA_xx/input, writes to DNA_xx/out."""
+    input_dir, _decomp_dir, out_dir, _cfg_dir = get_project_dirs(project_dir)
+    for fname in files:
+        fname = fname.strip()
+        if not fname:
+            continue
+        src = fname if os.path.isabs(fname) else os.path.join(input_dir, fname)
+        label = os.path.splitext(os.path.basename(src))[0]
+        itype = gettype_mod.gettype(src)
+        if itype not in ("ext", "erofs", "f2fs", "sparse"):
+            raise ValueError(f"不支持转换: {os.path.basename(src)} <{itype}>")
+
+        sparse_src = src
+        temp_sparse = None
+        if itype != "sparse":
+            temp_sparse = os.path.join(out_dir, f"{label}.img.s")
+            print(f"> 转为 Sparse: {os.path.basename(src)}", flush=True)
+            run_cmd([resolve_tool("img2simg"), src, temp_sparse])
+            sparse_src = temp_sparse
+
+        print(f"> 开始转换: {label}.new.dat", flush=True)
+        newdat, _, _ = sdat_mod.img2sdat(sparse_src, out_dir, label)
+        if temp_sparse and os.path.isfile(temp_sparse):
+            os.remove(temp_sparse)
+
+        if out_type == "br":
+            newbr = newdat + ".br"
+            print(f"> 开始转换: {label}.new.dat.br (等级 {br_level})", flush=True)
+            run_cmd([resolve_tool("brotli"), "-q", str(br_level), "-o", newbr, "-f", newdat])
+            if os.path.isfile(newdat):
+                os.remove(newdat)
+            print(f"> 转换完成：{newbr}", flush=True)
+        else:
+            print(f"> 转换完成：{newdat}", flush=True)
+
+        if delete_src and os.path.isfile(src):
+            print(f"> 删除源文件：{src}", flush=True)
+            os.remove(src)
+
+
+def command_zst_img(files: List[str], project_dir: str, level: int = 3, delete_src: bool = False) -> None:
+    """Exact DNA-Android zstd_img.sh logic: reads from DNA_xx/input, writes to DNA_xx/out."""
+    input_dir, _decomp_dir, out_dir, _cfg_dir = get_project_dirs(project_dir)
+    zstd_bin = resolve_tool("zstd")
+    for fname in files:
+        fname = fname.strip()
+        if not fname:
+            continue
+        src = fname if os.path.isabs(fname) else os.path.join(input_dir, fname)
+        bname = os.path.basename(src)
+        if not os.path.isfile(src):
+            raise FileNotFoundError(f"文件不存在: {src}")
+        if bname.endswith(".zst") or bname.endswith(".zstd"):
+            stem = bname.rsplit(".", 1)[0]
+            if not stem.endswith(".img"):
+                stem += ".img"
+            dst = os.path.join(out_dir, stem)
+            print(f"> 开始解压 ZSTD: {bname} -> {stem}", flush=True)
+            run_cmd([zstd_bin, "-d", "-k", "-f", src, "-o", dst])
+            print(f"> 解压完成：{dst}", flush=True)
+        elif bname.endswith(".img"):
+            dst = os.path.join(out_dir, f"{bname}.zst")
+            print(f"> 开始压缩 ZSTD: {bname} (等级 {level})", flush=True)
+            run_cmd([zstd_bin, f"-{level}", "-T0", "-f", src, "-o", dst])
+            print(f"> 压缩完成：{dst}", flush=True)
+        else:
+            print(f"> 跳过不支持的文件: {bname}", flush=True)
+            continue
+        if delete_src and os.path.isfile(src):
+            print(f"> 删除源文件: {bname}", flush=True)
+            os.remove(src)
+
+
+def command_merge_sparse(prefixes: List[str], project_dir: str, delete_src: bool = False) -> None:
+    """Exact DNA-Android merge_superchunk.sh logic: reads from DNA_xx/input, writes to DNA_xx/out."""
+    input_dir, _decomp_dir, out_dir, _cfg_dir = get_project_dirs(project_dir)
+    for prefix in prefixes:
+        prefix = prefix.strip()
+        if not prefix:
+            continue
+        pat = re.compile(rf"^{re.escape(prefix)}\.(\d+)$")
+        matched: List[Tuple[int, str]] = []
+        for entry in os.listdir(input_dir):
+            full = os.path.join(input_dir, entry)
+            if os.path.isfile(full):
+                m = pat.match(entry)
+                if m:
+                    matched.append((int(m.group(1)), full))
+        matched.sort(key=lambda x: x[0])
+        if not matched:
+            raise FileNotFoundError(f"未找到前缀为 {prefix} 的分段文件")
+        chunk_files = [p for _, p in matched]
+        out_name = prefix if prefix.endswith(".img") else f"{prefix}.img"
+        dst = os.path.join(out_dir, out_name)
+        print(f"> 开始合并 {len(chunk_files)} 个 Sparse 分段到：{dst}", flush=True)
+        run_cmd([resolve_tool("simg2img")] + chunk_files + [dst])
+        print(f"> 合并完成：{dst}", flush=True)
+        if delete_src:
+            for cf in chunk_files:
+                if os.path.isfile(cf):
+                    os.remove(cf)
+            print(f"> 已删除 {len(chunk_files)} 个分段源文件", flush=True)
+
+
+def command_scan(project_dir: str, kind: str) -> None:
+    """Scan DNA_xx/input (for images/archives) or DNA_xx/decomp (for unpacked dirs)."""
+    input_dir, decomp_dir, _out_dir, cfg_dir = get_project_dirs(project_dir)
+    items = []
+
+    if kind == "dir":
+        for name in sorted(os.listdir(decomp_dir)):
+            if name == "config":
+                continue
+            full = os.path.join(decomp_dir, name)
+            if os.path.isdir(full):
+                info_lines = read_info_lines(os.path.join(cfg_dir, f"{name}_info"))
+                tag = "kernel" if (info_lines and info_lines[0] == "kernel") else ""
+                items.append({"value": name, "label": name, "extra": tag})
+    elif kind == "br":
+        for name in sorted(os.listdir(input_dir)):
+            full = os.path.join(input_dir, name)
+            if os.path.isfile(full) and name.endswith(".br"):
+                items.append({"value": name, "label": name})
+    elif kind == "dat":
+        for name in sorted(os.listdir(input_dir)):
+            full = os.path.join(input_dir, name)
+            if os.path.isfile(full) and name.endswith(".new.dat"):
+                items.append({"value": name, "label": name})
+    elif kind == "img":
+        for name in sorted(os.listdir(input_dir)):
+            full = os.path.join(input_dir, name)
+            if os.path.isfile(full) and name.endswith(".img"):
+                itype = gettype_mod.gettype_display(full)
+                items.append({"value": name, "label": f"{name} ({itype})", "extra": itype})
+    elif kind == "super":
+        for name in sorted(os.listdir(input_dir)):
+            full = os.path.join(input_dir, name)
+            if os.path.isfile(full) and name.endswith(".img"):
+                itype = gettype_mod.gettype_display(full)
+                if "super" in itype or name == "super.img":
+                    items.append({"value": name, "label": f"{name} ({itype})", "extra": itype})
+    elif kind == "zst_img":
+        for name in sorted(os.listdir(input_dir)):
+            full = os.path.join(input_dir, name)
+            if os.path.isfile(full) and (name.endswith(".zst") or name.endswith(".zstd") or name.endswith(".img")):
+                items.append({"value": name, "label": name})
+    elif kind == "split_sparse":
+        groups = {}
+        pat = re.compile(r"^(.+)\.(\d+)$")
+        for name in sorted(os.listdir(input_dir)):
+            full = os.path.join(input_dir, name)
+            if os.path.isfile(full):
+                m = pat.match(name)
+                if m:
+                    prefix = m.group(1)
+                    groups[prefix] = groups.get(prefix, 0) + 1
+        for prefix, cnt in sorted(groups.items()):
+            items.append({"value": prefix, "label": f"{prefix} [{cnt}]"})
+
+    print(json.dumps(items, ensure_ascii=False))
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(prog="dna_cli", description="DNA-linux-desktop Core Engine")
+    sub = parser.add_subparsers(dest="cmd", required=True)
+
+    p_gt = sub.add_parser("gettype")
+    p_gt.add_argument("image")
+
+    p_scan = sub.add_parser("scan")
+    p_scan.add_argument("project")
+    p_scan.add_argument("kind", choices=["dir", "br", "dat", "img", "super", "zst_img", "split_sparse"])
+
+    p_pl = sub.add_parser("payload-list")
+    p_pl.add_argument("source")
+
+    p_pe = sub.add_parser("payload-extract")
+    p_pe.add_argument("source")
+    p_pe.add_argument("--project", required=True)
+    p_pe.add_argument("--partitions", default="")
+    p_pe.add_argument("--auto", type=int, default=0)
+
+    p_ext = sub.add_parser("extract")
+    p_ext.add_argument("files")
+    p_ext.add_argument("--project", required=True)
+    p_ext.add_argument("--delete", type=int, default=0)
+
+    p_lpl = sub.add_parser("lpunpack-list")
+    p_lpl.add_argument("file")
+
+    p_lpu = sub.add_parser("lpunpack")
+    p_lpu.add_argument("file")
+    p_lpu.add_argument("--project", required=True)
+    p_lpu.add_argument("--partitions", default="")
+    p_lpu.add_argument("--delete", type=int, default=0)
+    p_lpu.add_argument("--auto", type=int, default=0)
+
+    p_rep = sub.add_parser("repack")
+    p_rep.add_argument("dirs")
+    p_rep.add_argument("--project", required=True)
+    p_rep.add_argument("--fs", choices=["ext4", "erofs", "f2fs"], default="ext4")
+    p_rep.add_argument("--out-type", choices=["img", "dat", "br"], default="img")
+    p_rep.add_argument("--read", type=int, default=1)
+    p_rep.add_argument("--auto-size", type=int, default=1)
+    p_rep.add_argument("--format", type=int, default=0)
+    p_rep.add_argument("--br-level", type=int, default=3)
+    p_rep.add_argument("--erofs-mode", choices=["lz4hc", "lz4", "lzma"], default="lz4hc")
+    p_rep.add_argument("--erofs-level", type=int, default=8)
+    p_rep.add_argument("--f2fs-compress", type=int, default=1)
+    p_rep.add_argument("--compress-ext4", type=int, default=0)
+
+    p_lpm = sub.add_parser("lpmake")
+    p_lpm.add_argument("images")
+    p_lpm.add_argument("--project", required=True)
+    p_lpm.add_argument("--type", choices=["A", "AB", "VAB"], default="VAB")
+    p_lpm.add_argument("--format", type=int, default=1)
+    p_lpm.add_argument("--super-size", type=float, default=8.5)
+    p_lpm.add_argument("--super-group", default="qti_dynamic_partitions")
+
+    p_is = sub.add_parser("img-simg")
+    p_is.add_argument("files")
+    p_is.add_argument("--project", required=True)
+    p_is.add_argument("--delete", type=int, default=0)
+
+    p_idb = sub.add_parser("img-dat-br")
+    p_idb.add_argument("files")
+    p_idb.add_argument("--project", required=True)
+    p_idb.add_argument("--type", choices=["dat", "br"], default="dat")
+    p_idb.add_argument("--br-level", type=int, default=3)
+    p_idb.add_argument("--delete", type=int, default=0)
+
+    p_zst = sub.add_parser("zst-img")
+    p_zst.add_argument("files")
+    p_zst.add_argument("--project", required=True)
+    p_zst.add_argument("--level", type=int, default=3)
+    p_zst.add_argument("--delete", type=int, default=0)
+
+    p_ms = sub.add_parser("merge-sparse")
+    p_ms.add_argument("prefixes")
+    p_ms.add_argument("--project", required=True)
+    p_ms.add_argument("--delete", type=int, default=0)
+
+    args = parser.parse_args()
+
+    try:
+        if args.cmd == "gettype":
+            print(gettype_mod.gettype_display(args.image))
+        elif args.cmd == "scan":
+            command_scan(args.project, args.kind)
+        elif args.cmd == "payload-list":
+            items = payload_dumper.list_payload_partitions(args.source)
+            print(json.dumps(items, ensure_ascii=False))
+        elif args.cmd == "payload-extract":
+            input_dir, _decomp_dir, _out_dir, _cfg_dir = get_project_dirs(args.project)
+            parts = [p.strip() for p in args.partitions.split(",") if p.strip()] or None
+            extracted = payload_dumper.extract_payload_partitions(args.source, input_dir, parts)
+            if args.auto == 1:
+                for img in extracted:
+                    extract_img_file(img, args.project, delete_src=False)
+        elif args.cmd == "extract":
+            files = [f.strip() for f in args.files.split(",") if f.strip()]
+            command_extract(files, args.project, delete_src=(args.delete == 1))
+        elif args.cmd == "lpunpack-list":
+            items = lpunpack_mod.list_super_partitions(args.file)
+            print(json.dumps(items, ensure_ascii=False))
+        elif args.cmd == "lpunpack":
+            input_dir, _decomp_dir, _out_dir, _cfg_dir = get_project_dirs(args.project)
+            super_src = args.file if os.path.isabs(args.file) else os.path.join(input_dir, args.file)
+            parts = [p.strip() for p in args.partitions.split(",") if p.strip()] or None
+            extracted = lpunpack_mod.extract_super_partitions(
+                super_src, input_dir, partition_names=parts, slot_a_only=False
+            )
+            if args.delete == 1 and os.path.isfile(super_src):
+                print(f"> 删除源文件: {super_src}", flush=True)
+                os.remove(super_src)
+            if args.auto == 1:
+                for img in extracted:
+                    extract_img_file(img, args.project, delete_src=False)
+        elif args.cmd == "repack":
+            dirs = [d.strip() for d in args.dirs.split(",") if d.strip()]
+            for d in dirs:
+                repack_directory(
+                    dir_name=d,
+                    project_dir=args.project,
+                    fs_type=args.fs,
+                    out_type=args.out_type,
+                    rw_mode=args.read,
+                    auto_size=args.auto_size,
+                    sparse_fmt=args.format,
+                    br_level=args.br_level,
+                    erofs_mode=args.erofs_mode,
+                    erofs_level=args.erofs_level,
+                    f2fs_compress=args.f2fs_compress,
+                    compress_ext4=args.compress_ext4,
+                )
+        elif args.cmd == "lpmake":
+            imgs = [i.strip() for i in args.images.split(",") if i.strip()]
+            command_lpmake(
+                images=imgs,
+                project_dir=args.project,
+                super_type=args.type,
+                sparse_fmt=args.format,
+                super_size_gb=args.super_size,
+                super_group=args.super_group,
+            )
+        elif args.cmd == "img-simg":
+            files = [f.strip() for f in args.files.split(",") if f.strip()]
+            command_img_simg(files, args.project, delete_src=(args.delete == 1))
+        elif args.cmd == "img-dat-br":
+            files = [f.strip() for f in args.files.split(",") if f.strip()]
+            command_img_dat_br(
+                files, args.project, out_type=args.type, br_level=args.br_level, delete_src=(args.delete == 1)
+            )
+        elif args.cmd == "zst-img":
+            files = [f.strip() for f in args.files.split(",") if f.strip()]
+            command_zst_img(files, args.project, level=args.level, delete_src=(args.delete == 1))
+        elif args.cmd == "merge-sparse":
+            prefixes = [p.strip() for p in args.prefixes.split(",") if p.strip()]
+            command_merge_sparse(prefixes, args.project, delete_src=(args.delete == 1))
+        return 0
+    except Exception as exc:
+        print(f"[ERROR] {exc}", file=sys.stderr, flush=True)
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

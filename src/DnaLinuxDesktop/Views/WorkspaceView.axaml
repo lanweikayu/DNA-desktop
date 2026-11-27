@@ -1,0 +1,500 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:DnaLinuxDesktop.ViewModels"
+             xmlns:models="using:DnaLinuxDesktop.Models"
+             xmlns:views="using:DnaLinuxDesktop.Views"
+             x:Class="DnaLinuxDesktop.Views.WorkspaceView"
+             x:DataType="vm:WorkspaceViewModel">
+
+  <!--
+    Right 4* subdivided into 1* : 1* : 2*
+    Combined with persistent Column 0 (1* Terminal) => EXACT 1 : 1 : 1 : 2 ratio!
+  -->
+  <Grid ColumnDefinitions="1*,1*,2*" Background="{DynamicResource AppBackgroundBrush}">
+
+    <!-- ==================== PANE 2 (1*): PROJECT MENU ==================== -->
+    <Border Grid.Column="0"
+            Background="{DynamicResource PanelBackgroundBrush}"
+            BorderBrush="{DynamicResource DividerBrush}"
+            BorderThickness="0,0,1,0">
+      <Grid RowDefinitions="Auto,*">
+        <!-- Header: Top-left Back Button + Large Project Name -->
+        <Border Grid.Row="0" Padding="12,12"
+                BorderBrush="{DynamicResource DividerBrush}"
+                BorderThickness="0,0,0,1">
+          <StackPanel Spacing="8">
+            <Button Content="{Binding L[Back], StringFormat='← {0}'}"
+                    Command="{Binding BackToHomeCommand}"
+                    HorizontalAlignment="Left"
+                    Padding="10,5" CornerRadius="6" FontSize="12" Cursor="Hand" />
+            <TextBlock Text="{Binding ProjectName}"
+                       FontSize="20"
+                       FontWeight="Bold"
+                       TextTrimming="CharacterEllipsis"
+                       ToolTip.Tip="{Binding ProjectPath}" />
+          </StackPanel>
+        </Border>
+
+        <!-- Menu Items -->
+        <ScrollViewer Grid.Row="1" Padding="8,10">
+          <StackPanel Spacing="4">
+            <!-- Run Plugin -->
+            <Button Classes="menu-btn"
+                    Classes.active="{Binding IsRunPlugin}"
+                    Command="{Binding SelectMenuActionCommand}"
+                    CommandParameter="RunPlugin">
+              <StackPanel Orientation="Horizontal" Spacing="8">
+                <PathIcon Data="{StaticResource IconPlugin}" Width="14" Height="14" VerticalAlignment="Center" />
+                <TextBlock Text="{Binding L[MenuRunPlugin]}" FontWeight="SemiBold" VerticalAlignment="Center" />
+              </StackPanel>
+            </Button>
+
+            <!-- 分解菜单 -->
+            <TextBlock Text="{Binding L[MenuExtractGroup]}"
+                       FontSize="11" FontWeight="Bold"
+                       Foreground="{DynamicResource MutedTextBrush}"
+                       Margin="10,12,0,4" />
+            <Button Classes="menu-btn" Classes.active="{Binding IsExtractBin}" Command="{Binding SelectMenuActionCommand}" CommandParameter="ExtractBin" Content="{Binding L[MenuExtractBin]}" />
+            <Button Classes="menu-btn" Classes.active="{Binding IsExtractBr}" Command="{Binding SelectMenuActionCommand}" CommandParameter="ExtractBr" Content="{Binding L[MenuExtractBr]}" />
+            <Button Classes="menu-btn" Classes.active="{Binding IsExtractDat}" Command="{Binding SelectMenuActionCommand}" CommandParameter="ExtractDat" Content="{Binding L[MenuExtractDat]}" />
+            <Button Classes="menu-btn" Classes.active="{Binding IsExtractImg}" Command="{Binding SelectMenuActionCommand}" CommandParameter="ExtractImg" Content="{Binding L[MenuExtractImg]}" />
+            <Button Classes="menu-btn" Classes.active="{Binding IsExtractSuper}" Command="{Binding SelectMenuActionCommand}" CommandParameter="ExtractSuper" Content="{Binding L[MenuExtractSuper]}" />
+
+            <!-- 合成菜单 -->
+            <TextBlock Text="{Binding L[MenuRepackGroup]}"
+                       FontSize="11" FontWeight="Bold"
+                       Foreground="{DynamicResource MutedTextBrush}"
+                       Margin="10,12,0,4" />
+            <Button Classes="menu-btn" Classes.active="{Binding IsRepackBr}" Command="{Binding SelectMenuActionCommand}" CommandParameter="RepackBr" Content="{Binding L[MenuRepackBr]}" />
+            <Button Classes="menu-btn" Classes.active="{Binding IsRepackDat}" Command="{Binding SelectMenuActionCommand}" CommandParameter="RepackDat" Content="{Binding L[MenuRepackDat]}" />
+            <Button Classes="menu-btn" Classes.active="{Binding IsRepackImg}" Command="{Binding SelectMenuActionCommand}" CommandParameter="RepackImg" Content="{Binding L[MenuRepackImg]}" />
+            <Button Classes="menu-btn" Classes.active="{Binding IsRepackSuper}" Command="{Binding SelectMenuActionCommand}" CommandParameter="RepackSuper" Content="{Binding L[MenuRepackSuper]}" />
+
+            <!-- 格式转换 -->
+            <TextBlock Text="{Binding L[MenuConvertGroup]}"
+                       FontSize="11" FontWeight="Bold"
+                       Foreground="{DynamicResource MutedTextBrush}"
+                       Margin="10,12,0,4" />
+            <Button Classes="menu-btn" Classes.active="{Binding IsConvertImgSimg}" Command="{Binding SelectMenuActionCommand}" CommandParameter="ConvertImgSimg" Content="{Binding L[MenuImgSimg]}" />
+            <Button Classes="menu-btn" Classes.active="{Binding IsConvertImgDatBr}" Command="{Binding SelectMenuActionCommand}" CommandParameter="ConvertImgDatBr" Content="{Binding L[MenuImgDatBr]}" />
+            <Button Classes="menu-btn" Classes.active="{Binding IsConvertZstImg}" Command="{Binding SelectMenuActionCommand}" CommandParameter="ConvertZstImg" Content="{Binding L[MenuZstImg]}" />
+            <Button Classes="menu-btn" Classes.active="{Binding IsMergeSparse}" Command="{Binding SelectMenuActionCommand}" CommandParameter="MergeSparse" Content="{Binding L[MenuMergeSparse]}" />
+          </StackPanel>
+        </ScrollViewer>
+      </Grid>
+    </Border>
+
+    <!-- ==================== PANE 3 (1*): DYNAMIC ACTION DETAIL (DEFAULT EMPTY) ==================== -->
+    <Border Grid.Column="1"
+            Background="{DynamicResource SurfaceSubtleBrush}"
+            BorderBrush="{DynamicResource DividerBrush}"
+            BorderThickness="0,0,1,0"
+            ClipToBounds="True">
+      <Grid x:Name="ActionDetailPanel"
+            RowDefinitions="Auto,*,Auto"
+            IsVisible="{Binding HasSelectedAction}">
+        <Grid.RenderTransform>
+          <TranslateTransform X="0" Y="0" />
+        </Grid.RenderTransform>
+        <!-- Action Header -->
+        <Border Grid.Row="0" Padding="12,10"
+                Background="{DynamicResource PanelBackgroundBrush}"
+                BorderBrush="{DynamicResource DividerBrush}" BorderThickness="0,0,0,1">
+          <Grid ColumnDefinitions="*,Auto">
+            <TextBlock Text="{Binding ActionHeaderTitle}" FontSize="15" FontWeight="Bold" VerticalAlignment="Center" />
+            <Button Grid.Column="1" Content="{Binding L[Refresh]}" Command="{Binding RefreshActiveActionListCommand}" Classes="tool-btn" />
+          </Grid>
+        </Border>
+
+        <!-- Action Body -->
+        <ScrollViewer Grid.Row="1" Padding="12">
+          <StackPanel Spacing="12">
+
+            <!-- 1. RUN PLUGIN -->
+            <StackPanel Spacing="10" IsVisible="{Binding IsRunPlugin}">
+              <TextBlock Text="{Binding L[SelectPluginLabel]}" FontSize="12" FontWeight="SemiBold" />
+              <ComboBox ItemsSource="{Binding InstalledPlugins}"
+                        SelectedItem="{Binding SelectedPlugin}"
+                        HorizontalAlignment="Stretch" />
+              <TextBlock Text="{Binding SelectedPlugin.Description}"
+                         IsVisible="{Binding SelectedPlugin, Converter={x:Static ObjectConverters.IsNotNull}}"
+                         FontSize="12" Foreground="{DynamicResource MutedTextBrush}" TextWrapping="Wrap" />
+
+              <ItemsControl ItemsSource="{Binding ActivePluginParams}">
+                <ItemsControl.ItemTemplate>
+                  <DataTemplate x:DataType="models:PluginParamInput">
+                    <Border Margin="0,4" Padding="8" CornerRadius="6"
+                            Background="{DynamicResource CardBackgroundBrush}"
+                            BorderBrush="{DynamicResource CardBorderBrush}" BorderThickness="1">
+                      <StackPanel Spacing="4">
+                        <TextBlock Text="{Binding Definition.Label}" FontSize="12" FontWeight="Medium" />
+                        <TextBlock Text="{Binding Definition.Description}" FontSize="11"
+                                   Foreground="{DynamicResource MutedTextBrush}" TextWrapping="Wrap"
+                                   IsVisible="{Binding Definition.Description, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+                        <TextBox Text="{Binding TextValue}" IsVisible="{Binding IsText}" />
+                        <CheckBox IsChecked="{Binding BoolValue}" IsVisible="{Binding IsCheckbox}">
+                          <TextBlock Text="{Binding Definition.Label}" TextWrapping="Wrap" />
+                        </CheckBox>
+                        <ComboBox ItemsSource="{Binding Options}" SelectedItem="{Binding SelectedOption}"
+                                  IsVisible="{Binding IsSelect}" HorizontalAlignment="Stretch" />
+                        <StackPanel IsVisible="{Binding IsSlider}" Spacing="2">
+                          <Slider Minimum="{Binding Definition.Min}" Maximum="{Binding Definition.Max}"
+                                  Value="{Binding NumberValue}" TickFrequency="1" IsSnapToTickEnabled="True" />
+                          <TextBlock Text="{Binding NumberValue, StringFormat='{}{0:0}'}" FontSize="11" HorizontalAlignment="Right" />
+                        </StackPanel>
+                      </StackPanel>
+                    </Border>
+                  </DataTemplate>
+                </ItemsControl.ItemTemplate>
+              </ItemsControl>
+            </StackPanel>
+
+            <!-- 2. EXTRACT BIN (LOCAL & CLOUD) -->
+            <StackPanel Spacing="10" IsVisible="{Binding IsExtractBin}">
+              <StackPanel Orientation="Horizontal" Spacing="12">
+                <RadioButton GroupName="BinMode" Content="{Binding L[LocalExtract]}" IsChecked="{Binding IsBinLocalMode}" />
+                <RadioButton GroupName="BinMode" Content="{Binding L[CloudExtract]}" IsChecked="{Binding IsBinCloudMode}" />
+              </StackPanel>
+
+              <StackPanel Spacing="6" IsVisible="{Binding IsBinLocalMode}">
+                <Grid ColumnDefinitions="*,Auto">
+                  <TextBox Text="{Binding BinLocalPath}" Watermark="选择本地刷机包 .zip 或 payload.bin" />
+                  <Button Grid.Column="1" Content="{Binding L[ChooseFile]}" Click="OnBrowseBinFileClick" Margin="6,0,0,0" Classes="tool-btn" />
+                </Grid>
+              </StackPanel>
+
+              <StackPanel Spacing="6" IsVisible="{Binding IsBinCloudMode}">
+                <TextBox Text="{Binding BinCloudUrl}" Watermark="https://.../rom.zip 或 payload.bin 链接" />
+              </StackPanel>
+
+              <Button Content="{Binding L[ParsePartitions]}" Command="{Binding ParseBinSourceCommand}" HorizontalAlignment="Stretch" />
+
+              <CheckBox Content="{Binding L[AutoExtractImg]}" IsChecked="{Binding AutoExtractImgs}" />
+
+              <Grid ColumnDefinitions="*,Auto,Auto">
+                <TextBlock Text="{Binding L[SelectPartitions]}" FontSize="12" VerticalAlignment="Center" TextWrapping="Wrap" />
+                <Button Grid.Column="1" Content="{Binding L[SelectAll]}" Command="{Binding SelectAllBinPartitionsCommand}" Classes="tool-btn" Margin="4,0" />
+                <Button Grid.Column="2" Content="{Binding L[SelectNone]}" Command="{Binding ClearAllBinPartitionsCommand}" Classes="tool-btn" />
+              </Grid>
+
+              <ItemsControl ItemsSource="{Binding BinPartitions}">
+                <ItemsControl.ItemTemplate>
+                  <DataTemplate x:DataType="models:SelectableOption">
+                    <CheckBox IsChecked="{Binding IsSelected}" Margin="0,2">
+                      <TextBlock Text="{Binding Label}" TextWrapping="Wrap" />
+                    </CheckBox>
+                  </DataTemplate>
+                </ItemsControl.ItemTemplate>
+              </ItemsControl>
+            </StackPanel>
+
+            <!-- 3. EXTRACT BR / DAT / IMG -->
+            <StackPanel Spacing="10" IsVisible="{Binding IsExtractBr}">
+              <CheckBox Content="{Binding L[DeleteSource]}" IsChecked="{Binding DeleteSourceFiles}" />
+              <Grid ColumnDefinitions="*,Auto,Auto">
+                <TextBlock Text="{Binding L[SelectFilesLabel]}" FontSize="12" VerticalAlignment="Center" />
+                <Button Grid.Column="1" Content="{Binding L[SelectAll]}" Command="{Binding SelectAllTargetsCommand}" Classes="tool-btn" Margin="4,0" />
+                <Button Grid.Column="2" Content="{Binding L[SelectNone]}" Command="{Binding ClearAllTargetsCommand}" Classes="tool-btn" />
+              </Grid>
+              <ItemsControl ItemsSource="{Binding TargetItems}">
+                <ItemsControl.ItemTemplate>
+                  <DataTemplate x:DataType="models:SelectableOption">
+                    <CheckBox IsChecked="{Binding IsSelected}" Margin="0,2">
+                      <TextBlock Text="{Binding Label}" TextWrapping="Wrap" />
+                    </CheckBox>
+                  </DataTemplate>
+                </ItemsControl.ItemTemplate>
+              </ItemsControl>
+            </StackPanel>
+
+            <StackPanel Spacing="10" IsVisible="{Binding IsExtractDat}">
+              <CheckBox Content="{Binding L[DeleteSource]}" IsChecked="{Binding DeleteSourceFiles}" />
+              <Grid ColumnDefinitions="*,Auto,Auto">
+                <TextBlock Text="{Binding L[SelectFilesLabel]}" FontSize="12" VerticalAlignment="Center" />
+                <Button Grid.Column="1" Content="{Binding L[SelectAll]}" Command="{Binding SelectAllTargetsCommand}" Classes="tool-btn" Margin="4,0" />
+                <Button Grid.Column="2" Content="{Binding L[SelectNone]}" Command="{Binding ClearAllTargetsCommand}" Classes="tool-btn" />
+              </Grid>
+              <ItemsControl ItemsSource="{Binding TargetItems}">
+                <ItemsControl.ItemTemplate>
+                  <DataTemplate x:DataType="models:SelectableOption">
+                    <CheckBox IsChecked="{Binding IsSelected}" Margin="0,2">
+                      <TextBlock Text="{Binding Label}" TextWrapping="Wrap" />
+                    </CheckBox>
+                  </DataTemplate>
+                </ItemsControl.ItemTemplate>
+              </ItemsControl>
+            </StackPanel>
+
+            <StackPanel Spacing="10" IsVisible="{Binding IsExtractImg}">
+              <CheckBox Content="{Binding L[DeleteSource]}" IsChecked="{Binding DeleteSourceFiles}" />
+              <Grid ColumnDefinitions="*,Auto,Auto">
+                <TextBlock Text="{Binding L[SelectFilesLabel]}" FontSize="12" VerticalAlignment="Center" />
+                <Button Grid.Column="1" Content="{Binding L[SelectAll]}" Command="{Binding SelectAllTargetsCommand}" Classes="tool-btn" Margin="4,0" />
+                <Button Grid.Column="2" Content="{Binding L[SelectNone]}" Command="{Binding ClearAllTargetsCommand}" Classes="tool-btn" />
+              </Grid>
+              <ItemsControl ItemsSource="{Binding TargetItems}">
+                <ItemsControl.ItemTemplate>
+                  <DataTemplate x:DataType="models:SelectableOption">
+                    <CheckBox IsChecked="{Binding IsSelected}" Margin="0,2">
+                      <TextBlock Text="{Binding Label}" TextWrapping="Wrap" />
+                    </CheckBox>
+                  </DataTemplate>
+                </ItemsControl.ItemTemplate>
+              </ItemsControl>
+            </StackPanel>
+
+            <!-- 4. EXTRACT SUPER -->
+            <StackPanel Spacing="10" IsVisible="{Binding IsExtractSuper}">
+              <TextBlock Text="{Binding L[SelectSuperFileLabel]}" FontSize="12" FontWeight="SemiBold" />
+              <Grid ColumnDefinitions="*,Auto">
+                <ComboBox ItemsSource="{Binding SuperFiles}" SelectedItem="{Binding SelectedSuperFile}" HorizontalAlignment="Stretch" />
+                <Button Grid.Column="1" Content="{Binding L[ParsePartitions]}" Command="{Binding ParseSelectedSuperCommand}" Margin="6,0,0,0" Classes="tool-btn" />
+              </Grid>
+              <CheckBox Content="{Binding L[DeleteSource]}" IsChecked="{Binding DeleteSourceFiles}" />
+              <CheckBox Content="{Binding L[AutoExtractImg]}" IsChecked="{Binding AutoExtractImgs}" />
+              <Grid ColumnDefinitions="*,Auto,Auto">
+                <TextBlock Text="{Binding L[SelectPartitions]}" FontSize="12" VerticalAlignment="Center" TextWrapping="Wrap" />
+                <Button Grid.Column="1" Content="{Binding L[SelectAll]}" Command="{Binding SelectAllSuperPartitionsCommand}" Classes="tool-btn" Margin="4,0" />
+                <Button Grid.Column="2" Content="{Binding L[SelectNone]}" Command="{Binding ClearAllSuperPartitionsCommand}" Classes="tool-btn" />
+              </Grid>
+              <ItemsControl ItemsSource="{Binding SuperPartitions}">
+                <ItemsControl.ItemTemplate>
+                  <DataTemplate x:DataType="models:SelectableOption">
+                    <CheckBox IsChecked="{Binding IsSelected}" Margin="0,2">
+                      <TextBlock Text="{Binding Label}" TextWrapping="Wrap" />
+                    </CheckBox>
+                  </DataTemplate>
+                </ItemsControl.ItemTemplate>
+              </ItemsControl>
+            </StackPanel>
+
+            <!-- 5. REPACK IMG / DAT / BR (Split options, NO remove-AVB/encryption) -->
+            <StackPanel Spacing="10" IsVisible="{Binding IsAnyRepackFs}">
+              <Grid ColumnDefinitions="*,Auto,Auto">
+                <TextBlock Text="{Binding L[SelectDirsLabel]}" FontSize="12" FontWeight="SemiBold" VerticalAlignment="Center" />
+                <Button Grid.Column="1" Content="{Binding L[SelectAll]}" Command="{Binding SelectAllTargetsCommand}" Classes="tool-btn" Margin="4,0" />
+                <Button Grid.Column="2" Content="{Binding L[SelectNone]}" Command="{Binding ClearAllTargetsCommand}" Classes="tool-btn" />
+              </Grid>
+              <Border Background="{DynamicResource CardBackgroundBrush}" BorderBrush="{DynamicResource CardBorderBrush}"
+                      BorderThickness="1" CornerRadius="6" Padding="8" MaxHeight="160">
+                <ScrollViewer>
+                  <ItemsControl ItemsSource="{Binding TargetItems}">
+                    <ItemsControl.ItemTemplate>
+                      <DataTemplate x:DataType="models:SelectableOption">
+                        <CheckBox IsChecked="{Binding IsSelected}" Margin="0,2">
+                      <TextBlock Text="{Binding Label}" TextWrapping="Wrap" />
+                    </CheckBox>
+                      </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                  </ItemsControl>
+                </ScrollViewer>
+              </Border>
+
+              <TextBlock Text="{Binding L[PackMethod]}" FontSize="12" FontWeight="SemiBold" />
+              <ComboBox ItemsSource="{Binding FsTypeOptions}" SelectedItem="{Binding RepackFsType}" HorizontalAlignment="Stretch" />
+
+              <!-- EXT4-only options -->
+              <StackPanel Spacing="8" IsVisible="{Binding IsRepackExt4}">
+                <TextBlock Text="{Binding L[PartitionRw]}" FontSize="12" />
+                <ComboBox SelectedIndex="{Binding RepackRwIndex}" HorizontalAlignment="Stretch">
+                  <ComboBoxItem Content="{Binding L[RwReadWrite]}" />
+                  <ComboBoxItem Content="{Binding L[RwReadOnly]}" />
+                </ComboBox>
+
+                <TextBlock Text="{Binding L[PackSize]}" FontSize="12" />
+                <ComboBox SelectedIndex="{Binding RepackSizeIndex}" HorizontalAlignment="Stretch">
+                  <ComboBoxItem Content="{Binding L[SizeAuto]}" />
+                  <ComboBoxItem Content="{Binding L[SizeOriginal]}" />
+                </ComboBox>
+
+                <CheckBox Content="{Binding L[CompressExt4]}" IsChecked="{Binding RepackCompressExt4}" />
+              </StackPanel>
+
+              <!-- EROFS-only options -->
+              <StackPanel Spacing="8" IsVisible="{Binding IsRepackErofs}">
+                <TextBlock Text="{Binding L[ErofsMode]}" FontSize="12" />
+                <ComboBox ItemsSource="{Binding ErofsModeOptions}" SelectedItem="{Binding RepackErofsMode}" HorizontalAlignment="Stretch" />
+                <StackPanel Spacing="2" IsVisible="{Binding ShowErofsLevelSlider}">
+                  <Grid ColumnDefinitions="*,Auto">
+                    <TextBlock Text="{Binding L[ErofsLevel]}" FontSize="12" />
+                    <TextBlock Grid.Column="1" Text="{Binding RepackErofsLevel}" FontWeight="SemiBold" />
+                  </Grid>
+                  <Slider Minimum="0" Maximum="9" TickFrequency="1" IsSnapToTickEnabled="True" Value="{Binding RepackErofsLevel}" />
+                </StackPanel>
+              </StackPanel>
+
+              <!-- F2FS-only options -->
+              <StackPanel Spacing="8" IsVisible="{Binding IsRepackF2fs}">
+                <CheckBox Content="{Binding L[F2fsCompress]}" IsChecked="{Binding RepackF2fsCompress}" />
+              </StackPanel>
+
+              <!-- Raw / Sparse format: ONLY shown for 合成img -->
+              <StackPanel Spacing="6" IsVisible="{Binding ShowRepackFormatRawSparse}">
+                <TextBlock Text="{Binding L[PackFormat]}" FontSize="12" FontWeight="SemiBold" />
+                <ComboBox SelectedIndex="{Binding RepackFormatIndex}" HorizontalAlignment="Stretch">
+                  <ComboBoxItem Content="{Binding L[FormatRaw]}" />
+                  <ComboBoxItem Content="{Binding L[FormatSparse]}" />
+                </ComboBox>
+              </StackPanel>
+
+              <!-- BR level: ONLY shown for 合成br -->
+              <StackPanel Spacing="2" IsVisible="{Binding ShowRepackBrLevel}">
+                <Grid ColumnDefinitions="*,Auto">
+                  <TextBlock Text="{Binding L[BrLevel]}" FontSize="12" FontWeight="SemiBold" />
+                  <TextBlock Grid.Column="1" Text="{Binding RepackBrLevel}" FontWeight="SemiBold" />
+                </Grid>
+                <Slider Minimum="1" Maximum="7" TickFrequency="1" IsSnapToTickEnabled="True" Value="{Binding RepackBrLevel}" />
+              </StackPanel>
+            </StackPanel>
+
+            <!-- 6. REPACK SUPER -->
+            <StackPanel Spacing="10" IsVisible="{Binding IsRepackSuper}">
+              <TextBlock Text="{Binding L[SuperType]}" FontSize="12" FontWeight="SemiBold" />
+              <ComboBox ItemsSource="{Binding SuperTypeOptions}" SelectedIndex="{Binding SuperTypeIndex}" HorizontalAlignment="Stretch" />
+
+              <TextBlock Text="{Binding L[PackFormat]}" FontSize="12" FontWeight="SemiBold" />
+              <ComboBox SelectedIndex="{Binding SuperFormatIndex}" HorizontalAlignment="Stretch">
+                <ComboBoxItem Content="{Binding L[FormatRaw]}" />
+                <ComboBoxItem Content="{Binding L[FormatSparse]}" />
+              </ComboBox>
+
+              <TextBlock Text="{Binding L[SuperSizeGb]}" FontSize="12" />
+              <TextBox Text="{Binding SuperSizeGbText}" Watermark="8.5" />
+
+              <TextBlock Text="{Binding L[SuperGroup]}" FontSize="12" />
+              <TextBox Text="{Binding SuperGroupName}" Watermark="qti_dynamic_partitions" />
+
+              <Grid ColumnDefinitions="*,Auto,Auto">
+                <TextBlock Text="{Binding L[SelectFilesLabel]}" FontSize="12" VerticalAlignment="Center" />
+                <Button Grid.Column="1" Content="{Binding L[SelectAll]}" Command="{Binding SelectAllTargetsCommand}" Classes="tool-btn" Margin="4,0" />
+                <Button Grid.Column="2" Content="{Binding L[SelectNone]}" Command="{Binding ClearAllTargetsCommand}" Classes="tool-btn" />
+              </Grid>
+              <ItemsControl ItemsSource="{Binding TargetItems}">
+                <ItemsControl.ItemTemplate>
+                  <DataTemplate x:DataType="models:SelectableOption">
+                    <CheckBox IsChecked="{Binding IsSelected}" Margin="0,2">
+                      <TextBlock Text="{Binding Label}" TextWrapping="Wrap" />
+                    </CheckBox>
+                  </DataTemplate>
+                </ItemsControl.ItemTemplate>
+              </ItemsControl>
+            </StackPanel>
+
+            <!-- 7. CONVERT: IMG-SIMG -->
+            <StackPanel Spacing="10" IsVisible="{Binding IsConvertImgSimg}">
+              <CheckBox Content="{Binding L[DeleteSource]}" IsChecked="{Binding DeleteSourceFiles}" />
+              <Grid ColumnDefinitions="*,Auto,Auto">
+                <TextBlock Text="{Binding L[SelectFilesLabel]}" FontSize="12" VerticalAlignment="Center" />
+                <Button Grid.Column="1" Content="{Binding L[SelectAll]}" Command="{Binding SelectAllTargetsCommand}" Classes="tool-btn" Margin="4,0" />
+                <Button Grid.Column="2" Content="{Binding L[SelectNone]}" Command="{Binding ClearAllTargetsCommand}" Classes="tool-btn" />
+              </Grid>
+              <ItemsControl ItemsSource="{Binding TargetItems}">
+                <ItemsControl.ItemTemplate>
+                  <DataTemplate x:DataType="models:SelectableOption">
+                    <CheckBox IsChecked="{Binding IsSelected}" Margin="0,2">
+                      <TextBlock Text="{Binding Label}" TextWrapping="Wrap" />
+                    </CheckBox>
+                  </DataTemplate>
+                </ItemsControl.ItemTemplate>
+              </ItemsControl>
+            </StackPanel>
+
+            <!-- 8. CONVERT: IMG-DAT-BR -->
+            <StackPanel Spacing="10" IsVisible="{Binding IsConvertImgDatBr}">
+              <CheckBox Content="{Binding L[DeleteSource]}" IsChecked="{Binding DeleteSourceFiles}" />
+              <TextBlock Text="{Binding L[ConvertTarget]}" FontSize="12" FontWeight="SemiBold" />
+              <ComboBox SelectedIndex="{Binding ConvertDatBrIndex}" HorizontalAlignment="Stretch">
+                <ComboBoxItem Content="DAT" />
+                <ComboBoxItem Content="BR" />
+              </ComboBox>
+              <StackPanel Spacing="2" IsVisible="{Binding ShowConvertBrLevel}">
+                <Grid ColumnDefinitions="*,Auto">
+                  <TextBlock Text="{Binding L[BrLevel]}" FontSize="12" />
+                  <TextBlock Grid.Column="1" Text="{Binding ConvertBrLevel}" FontWeight="SemiBold" />
+                </Grid>
+                <Slider Minimum="1" Maximum="7" TickFrequency="1" IsSnapToTickEnabled="True" Value="{Binding ConvertBrLevel}" />
+              </StackPanel>
+              <Grid ColumnDefinitions="*,Auto,Auto">
+                <TextBlock Text="{Binding L[SelectFilesLabel]}" FontSize="12" VerticalAlignment="Center" />
+                <Button Grid.Column="1" Content="{Binding L[SelectAll]}" Command="{Binding SelectAllTargetsCommand}" Classes="tool-btn" Margin="4,0" />
+                <Button Grid.Column="2" Content="{Binding L[SelectNone]}" Command="{Binding ClearAllTargetsCommand}" Classes="tool-btn" />
+              </Grid>
+              <ItemsControl ItemsSource="{Binding TargetItems}">
+                <ItemsControl.ItemTemplate>
+                  <DataTemplate x:DataType="models:SelectableOption">
+                    <CheckBox IsChecked="{Binding IsSelected}" Margin="0,2">
+                      <TextBlock Text="{Binding Label}" TextWrapping="Wrap" />
+                    </CheckBox>
+                  </DataTemplate>
+                </ItemsControl.ItemTemplate>
+              </ItemsControl>
+            </StackPanel>
+
+            <!-- 9. CONVERT: ZST-IMG -->
+            <StackPanel Spacing="10" IsVisible="{Binding IsConvertZstImg}">
+              <CheckBox Content="{Binding L[DeleteSource]}" IsChecked="{Binding DeleteSourceFiles}" />
+              <Grid ColumnDefinitions="*,Auto">
+                <TextBlock Text="{Binding L[ZstdLevel]}" FontSize="12" />
+                <TextBlock Grid.Column="1" Text="{Binding ZstdLevel}" FontWeight="SemiBold" />
+              </Grid>
+              <Slider Minimum="0" Maximum="19" TickFrequency="1" IsSnapToTickEnabled="True" Value="{Binding ZstdLevel}" />
+              <Grid ColumnDefinitions="*,Auto,Auto">
+                <TextBlock Text="{Binding L[SelectFilesLabel]}" FontSize="12" VerticalAlignment="Center" />
+                <Button Grid.Column="1" Content="{Binding L[SelectAll]}" Command="{Binding SelectAllTargetsCommand}" Classes="tool-btn" Margin="4,0" />
+                <Button Grid.Column="2" Content="{Binding L[SelectNone]}" Command="{Binding ClearAllTargetsCommand}" Classes="tool-btn" />
+              </Grid>
+              <ItemsControl ItemsSource="{Binding TargetItems}">
+                <ItemsControl.ItemTemplate>
+                  <DataTemplate x:DataType="models:SelectableOption">
+                    <CheckBox IsChecked="{Binding IsSelected}" Margin="0,2">
+                      <TextBlock Text="{Binding Label}" TextWrapping="Wrap" />
+                    </CheckBox>
+                  </DataTemplate>
+                </ItemsControl.ItemTemplate>
+              </ItemsControl>
+            </StackPanel>
+
+            <!-- 10. CONVERT: MERGE SPARSE CHUNKS -->
+            <StackPanel Spacing="10" IsVisible="{Binding IsMergeSparse}">
+              <CheckBox Content="{Binding L[DeleteSource]}" IsChecked="{Binding DeleteSourceFiles}" />
+              <Grid ColumnDefinitions="*,Auto,Auto">
+                <TextBlock Text="{Binding L[SelectFilesLabel]}" FontSize="12" VerticalAlignment="Center" />
+                <Button Grid.Column="1" Content="{Binding L[SelectAll]}" Command="{Binding SelectAllTargetsCommand}" Classes="tool-btn" Margin="4,0" />
+                <Button Grid.Column="2" Content="{Binding L[SelectNone]}" Command="{Binding ClearAllTargetsCommand}" Classes="tool-btn" />
+              </Grid>
+              <ItemsControl ItemsSource="{Binding TargetItems}">
+                <ItemsControl.ItemTemplate>
+                  <DataTemplate x:DataType="models:SelectableOption">
+                    <CheckBox IsChecked="{Binding IsSelected}" Margin="0,2">
+                      <TextBlock Text="{Binding Label}" TextWrapping="Wrap" />
+                    </CheckBox>
+                  </DataTemplate>
+                </ItemsControl.ItemTemplate>
+              </ItemsControl>
+            </StackPanel>
+
+            <!-- Validation / Info Notice -->
+            <TextBlock Text="{Binding ActionNotice}"
+                       Foreground="#F59E0B" FontSize="12" TextWrapping="Wrap"
+                       IsVisible="{Binding ActionNotice, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+          </StackPanel>
+        </ScrollViewer>
+
+        <!-- Action Execute Footer -->
+        <Border Grid.Row="2" Padding="12"
+                Background="{DynamicResource PanelBackgroundBrush}"
+                BorderBrush="{DynamicResource DividerBrush}" BorderThickness="0,1,0,0">
+          <Button Content="{Binding L[Execute]}"
+                  Command="{Binding ExecuteActiveActionCommand}"
+                  IsEnabled="{Binding !Terminal.IsBusy}"
+                  Classes="primary-btn"
+                  HorizontalAlignment="Stretch"
+                  HorizontalContentAlignment="Center" />
+        </Border>
+      </Grid>
+    </Border>
+
+    <!-- ==================== PANE 4 (2*): BUILT-IN FILE MANAGER ==================== -->
+    <views:FileManagerView Grid.Column="2" DataContext="{Binding FileManager}" />
+  </Grid>
+</UserControl>

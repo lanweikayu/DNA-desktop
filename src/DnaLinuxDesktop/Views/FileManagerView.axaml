@@ -1,0 +1,189 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:DnaLinuxDesktop.ViewModels"
+             xmlns:models="using:DnaLinuxDesktop.Models"
+             x:Class="DnaLinuxDesktop.Views.FileManagerView"
+             x:DataType="vm:FileManagerViewModel">
+
+  <Grid Background="{DynamicResource PanelBackgroundBrush}">
+    <Grid RowDefinitions="Auto,Auto,Auto,Auto,Auto,*,Auto">
+      <!-- Header -->
+      <Border Grid.Row="0" Padding="12,10"
+              BorderBrush="{DynamicResource DividerBrush}" BorderThickness="0,0,0,1">
+        <Grid ColumnDefinitions="*,Auto">
+          <TextBlock Text="{Binding L[FileManagerTitle]}" FontSize="15" FontWeight="SemiBold" VerticalAlignment="Center" />
+          <TextBlock Grid.Column="1" Text="{Binding SelectionSummary}"
+                     FontSize="12" Foreground="{DynamicResource MutedTextBrush}"
+                     VerticalAlignment="Center" />
+        </Grid>
+      </Border>
+
+      <!-- Left-Aligned Enlarged Current Directory Path Bar -->
+      <Border Grid.Row="1" Padding="14,10"
+              Background="{DynamicResource CardBackgroundBrush}"
+              BorderBrush="{DynamicResource DividerBrush}" BorderThickness="0,0,0,1"
+              ToolTip.Tip="{Binding RelativeBreadcrumb}">
+        <TextBlock Text="{Binding RelativeBreadcrumb}"
+                   FontSize="16" FontWeight="Bold" FontFamily="monospace"
+                   Foreground="{DynamicResource AccentPrimaryBrush}"
+                   TextTrimming="PrefixCharacterEllipsis"
+                   HorizontalAlignment="Left"
+                   VerticalAlignment="Center" />
+      </Border>
+
+      <!-- Navigation & Action Toolbar -->
+      <Border Grid.Row="2" Padding="8,6"
+              Background="{DynamicResource SurfaceSubtleBrush}"
+              BorderBrush="{DynamicResource DividerBrush}" BorderThickness="0,0,0,1">
+        <WrapPanel>
+          <Button Content="{Binding L[FmRoot]}" Command="{Binding GoToRootCommand}" Classes="tool-btn" Margin="0,0,4,4" />
+          <Button Content="{Binding L[FmCurrentProject]}" Command="{Binding GoToProjectCommand}" Classes="tool-btn" Margin="0,0,4,4" />
+          <Button Content="{Binding L[FmUp]}" Command="{Binding GoUpCommand}" IsEnabled="{Binding CanGoUp}" Classes="tool-btn" Margin="0,0,4,4" />
+          <Button Content="{Binding L[Refresh]}" Command="{Binding RefreshCommand}" Classes="tool-btn" Margin="0,0,8,4" />
+
+          <Button Content="{Binding L[SelectAll]}" Command="{Binding SelectAllCommand}" Classes="tool-btn" Margin="0,0,4,4" />
+          <Button Content="{Binding L[InvertSelection]}" Command="{Binding InvertSelectionCommand}" Classes="tool-btn" Margin="0,0,8,4" />
+
+          <Button Content="{Binding L[FmImport]}" Click="OnImportFilesClick" Classes="tool-btn" Margin="0,0,4,4" />
+          <Button Content="{Binding L[FmNewFolder]}" Command="{Binding OpenNewFolderDialogCommand}" Classes="tool-btn" Margin="0,0,4,4" />
+          <Button Content="{Binding L[FmCopy]}" Command="{Binding CopySelectedCommand}" Classes="tool-btn" Margin="0,0,4,4" />
+          <Button Content="{Binding L[FmMove]}" Command="{Binding MoveSelectedCommand}" Classes="tool-btn" Margin="0,0,4,4" />
+          <Button Content="{Binding L[FmPaste]}" Command="{Binding PasteClipboardCommand}" IsEnabled="{Binding HasClipboard}" Classes="tool-btn" Margin="0,0,4,4" />
+          <Button Content="{Binding L[FmSymlink]}" Command="{Binding OpenSymlinkDialogCommand}" Classes="tool-btn" Margin="0,0,4,4" />
+          <Button Content="{Binding L[FmDelete]}" Command="{Binding PromptDeleteCommand}" Classes="danger-btn" Padding="9,5" FontSize="12" Margin="0,0,0,4" />
+        </WrapPanel>
+      </Border>
+
+      <!-- Clipboard Status Banner -->
+      <Border Grid.Row="3" IsVisible="{Binding HasClipboard}"
+              Background="#1E3A8A" Padding="10,6">
+        <Grid ColumnDefinitions="*,Auto">
+          <TextBlock Text="{Binding ClipboardBanner}" Foreground="#EFF6FF" FontSize="12.5" VerticalAlignment="Center" />
+          <Button Grid.Column="1" Content="✕" Command="{Binding ClearClipboardCommand}"
+                  Background="Transparent" Foreground="#FFFFFF" Padding="6,2" FontSize="11" />
+        </Grid>
+      </Border>
+
+      <!-- Column Header with Master Select-All Checkbox -->
+      <Border Grid.Row="4" Padding="10,7"
+              Background="{DynamicResource SurfaceSubtleBrush}"
+              BorderBrush="{DynamicResource DividerBrush}" BorderThickness="0,0,0,1">
+        <Grid ColumnDefinitions="34,*,62,78,120">
+          <CheckBox Grid.Column="0" IsChecked="{Binding IsAllSelected}" VerticalAlignment="Center" />
+          <TextBlock Grid.Column="1" Text="{Binding L[FmNameCol]}" FontSize="12.5" FontWeight="SemiBold" Foreground="{DynamicResource MutedTextBrush}" VerticalAlignment="Center" />
+          <TextBlock Grid.Column="2" Text="{Binding L[FmTypeCol]}" FontSize="12.5" FontWeight="SemiBold" Foreground="{DynamicResource MutedTextBrush}" VerticalAlignment="Center" />
+          <TextBlock Grid.Column="3" Text="{Binding L[FmSizeCol]}" FontSize="12.5" FontWeight="SemiBold" Foreground="{DynamicResource MutedTextBrush}" HorizontalAlignment="Right" Margin="0,0,8,0" VerticalAlignment="Center" />
+          <TextBlock Grid.Column="4" Text="{Binding L[FmDateCol]}" FontSize="12.5" FontWeight="SemiBold" Foreground="{DynamicResource MutedTextBrush}" VerticalAlignment="Center" />
+        </Grid>
+      </Border>
+
+      <!-- Multi-Select File List (Supports Checkboxes + Ctrl/Shift Click) -->
+      <ListBox Grid.Row="5"
+               x:Name="FileListBox"
+               ItemsSource="{Binding Entries}"
+               SelectedItem="{Binding SelectedEntry}"
+               SelectionMode="Multiple"
+               SelectionChanged="OnFileSelectionChanged"
+               DoubleTapped="OnEntryDoubleTapped"
+               Background="Transparent"
+               BorderThickness="0"
+               Padding="2">
+        <ListBox.ItemTemplate>
+          <DataTemplate x:DataType="models:FileEntry">
+            <Grid ColumnDefinitions="34,*,62,78,120" Margin="0,3">
+              <CheckBox Grid.Column="0" IsChecked="{Binding IsSelected}" Click="OnRowCheckBoxClick" VerticalAlignment="Center" />
+              <Grid Grid.Column="1" ColumnDefinitions="Auto,*" VerticalAlignment="Center" Margin="0,0,6,0">
+                <PathIcon Grid.Column="0" Data="{Binding IconData}" Foreground="{Binding IconBrush}"
+                          Width="16" Height="16" Margin="0,0,9,0" VerticalAlignment="Center" />
+                <TextBlock Grid.Column="1" Text="{Binding DisplayName}" FontSize="14.5" Classes.dir="{Binding IsDirectory}"
+                           TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding DisplayName}" VerticalAlignment="Center" />
+              </Grid>
+              <TextBlock Grid.Column="2" Text="{Binding TypeDisplay}" FontSize="12"
+                         Foreground="{DynamicResource MutedTextBrush}" VerticalAlignment="Center" />
+              <TextBlock Grid.Column="3" Text="{Binding SizeDisplay}" FontSize="12"
+                         Foreground="{DynamicResource MutedTextBrush}" HorizontalAlignment="Right"
+                         Margin="0,0,8,0" VerticalAlignment="Center" />
+              <TextBlock Grid.Column="4" Text="{Binding ModifiedDisplay}" FontSize="12"
+                         Foreground="{DynamicResource MutedTextBrush}" VerticalAlignment="Center" />
+            </Grid>
+          </DataTemplate>
+        </ListBox.ItemTemplate>
+      </ListBox>
+
+      <!-- Status Bar -->
+      <Border Grid.Row="6" Padding="10,6"
+              BorderBrush="{DynamicResource DividerBrush}" BorderThickness="0,1,0,0"
+              Background="{DynamicResource SurfaceSubtleBrush}">
+        <Grid ColumnDefinitions="*,Auto">
+          <TextBlock Text="{Binding StatusMessage}" Foreground="#F87171" FontSize="12" VerticalAlignment="Center" />
+          <TextBlock Grid.Column="1" Text="{Binding SelectionSummary}"
+                     Foreground="{DynamicResource MutedTextBrush}" FontSize="12" VerticalAlignment="Center" />
+        </Grid>
+      </Border>
+    </Grid>
+
+    <!-- Inline Modal: Create Symlink -->
+    <Border Classes="modal-backdrop"
+            Classes.open="{Binding IsSymlinkDialogOpen}"
+            Background="{DynamicResource ModalOverlayBrush}"
+            ZIndex="20">
+      <Border Classes="modal-card"
+              Background="{DynamicResource PanelBackgroundBrush}" BorderBrush="{DynamicResource CardBorderBrush}"
+              BorderThickness="1" CornerRadius="10" Width="380" Padding="18"
+              HorizontalAlignment="Center" VerticalAlignment="Center">
+        <StackPanel Spacing="10">
+          <TextBlock Text="{Binding L[FmSymlink]}" FontSize="16" FontWeight="Bold" />
+          <TextBlock Text="{Binding L[FmSymlinkLinkName]}" FontSize="12" Foreground="{DynamicResource MutedTextBrush}" />
+          <TextBox Text="{Binding SymlinkLinkName}" />
+          <TextBlock Text="{Binding L[FmSymlinkTarget]}" FontSize="12" Foreground="{DynamicResource MutedTextBrush}" />
+          <TextBox Text="{Binding SymlinkTargetPath}" />
+          <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Spacing="8" Margin="0,6,0,0">
+            <Button Content="{Binding L[Cancel]}" Command="{Binding CancelSymlinkDialogCommand}" Padding="12,6" CornerRadius="6" />
+            <Button Content="{Binding L[Create]}" Command="{Binding ConfirmCreateSymlinkCommand}" Classes="primary-btn" Padding="14,6" />
+          </StackPanel>
+        </StackPanel>
+      </Border>
+    </Border>
+
+    <!-- Inline Modal: New Folder -->
+    <Border Classes="modal-backdrop"
+            Classes.open="{Binding IsNewFolderDialogOpen}"
+            Background="{DynamicResource ModalOverlayBrush}"
+            ZIndex="20">
+      <Border Classes="modal-card"
+              Background="{DynamicResource PanelBackgroundBrush}" BorderBrush="{DynamicResource CardBorderBrush}"
+              BorderThickness="1" CornerRadius="10" Width="350" Padding="18"
+              HorizontalAlignment="Center" VerticalAlignment="Center">
+        <StackPanel Spacing="10">
+          <TextBlock Text="{Binding L[FmNewFolder]}" FontSize="16" FontWeight="Bold" />
+          <TextBlock Text="{Binding L[FmNewFolderPrompt]}" FontSize="12" Foreground="{DynamicResource MutedTextBrush}" />
+          <TextBox Text="{Binding NewFolderName}" />
+          <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Spacing="8" Margin="0,6,0,0">
+            <Button Content="{Binding L[Cancel]}" Command="{Binding CancelNewFolderDialogCommand}" Padding="12,6" CornerRadius="6" />
+            <Button Content="{Binding L[Create]}" Command="{Binding ConfirmNewFolderCommand}" Classes="primary-btn" Padding="14,6" />
+          </StackPanel>
+        </StackPanel>
+      </Border>
+    </Border>
+
+    <!-- Inline Modal: Delete Confirmation -->
+    <Border Classes="modal-backdrop"
+            Classes.open="{Binding IsDeleteConfirmOpen}"
+            Background="{DynamicResource ModalOverlayBrush}"
+            ZIndex="20">
+      <Border Classes="modal-card"
+              Background="{DynamicResource PanelBackgroundBrush}" BorderBrush="{DynamicResource CardBorderBrush}"
+              BorderThickness="1" CornerRadius="10" Width="350" Padding="18"
+              HorizontalAlignment="Center" VerticalAlignment="Center">
+        <StackPanel Spacing="12">
+          <TextBlock Text="{Binding L[FmDelete]}" FontSize="16" FontWeight="Bold" />
+          <TextBlock Text="{Binding DeleteConfirmText}" FontSize="13" TextWrapping="Wrap" />
+          <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Spacing="8" Margin="0,6,0,0">
+            <Button Content="{Binding L[Cancel]}" Command="{Binding CancelDeleteCommand}" Padding="12,6" CornerRadius="6" />
+            <Button Content="{Binding L[Confirm]}" Command="{Binding ConfirmDeleteCommand}" Classes="danger-btn" Padding="14,6" />
+          </StackPanel>
+        </StackPanel>
+      </Border>
+    </Border>
+  </Grid>
+</UserControl>

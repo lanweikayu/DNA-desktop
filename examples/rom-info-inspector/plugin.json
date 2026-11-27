@@ -1,0 +1,27 @@
+{
+  "id": "rom-info-inspector",
+  "name": "ROM 工程信息检测",
+  "version": "1.0.0",
+  "author": "DNA-linux-desktop",
+  "description": "扫描当前工程目录中的镜像文件类型、已解包分区及 build.prop 关键信息。",
+  "entry": "run.sh",
+  "interpreter": "bash",
+  "parameters": [
+    {
+      "name": "SHOW_BUILD_PROP",
+      "label": "提取 build.prop 属性",
+      "description": "是否在已解包分区中搜索并输出 ro.build.* 关键属性",
+      "type": "checkbox",
+      "default": "1",
+      "required": false
+    },
+    {
+      "name": "FILTER_KEY",
+      "label": "属性过滤关键字",
+      "description": "留空则默认显示 ro.build.version|ro.product.model|ro.product.device",
+      "type": "text",
+      "default": "",
+      "required": false
+    }
+  ]
+}
