@@ -16,7 +16,7 @@
 
   <!--
     Borderless custom-chrome shell (eliminates thick white WSLg/Weston server-side frame):
-    - Subtle 1px theme-matched outer hairline border & soft rounded corners (auto-squared when maximized)
+    - Subtle 1px theme-matched outer hairline border (auto-hidden when maximized, flush square corners for zero WSLg seam)
     - Smooth open & close window animations (scale + fade + brand reveal curtain)
     - Sleek 36px theme-matched draggable title bar with vector min/max/close buttons
     - Native _NET_WM_MOVERESIZE edge/corner resize handles
@@ -25,7 +25,6 @@
   <Border x:Name="WindowFrameBorder"
           BorderBrush="{DynamicResource WindowBorderBrush}"
           BorderThickness="1"
-          CornerRadius="8"
           ClipToBounds="True"
           Background="{DynamicResource AppBackgroundBrush}"
           Opacity="0"
@@ -45,7 +44,6 @@
         <!-- Custom Theme-Matched Title Bar -->
         <Border x:Name="TitleBarBorder"
                 Grid.Row="0"
-                CornerRadius="7,7,0,0"
                 Background="{DynamicResource TitleBarBgBrush}"
                 BorderBrush="{DynamicResource DividerBrush}"
                 BorderThickness="0,0,0,1"

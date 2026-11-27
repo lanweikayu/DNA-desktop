@@ -54,11 +54,6 @@ public partial class MainWindow : Window
         if (WindowFrameBorder != null)
         {
             WindowFrameBorder.BorderThickness = maximized ? new Thickness(0) : new Thickness(1);
-            WindowFrameBorder.CornerRadius = (!maximized && hasAlpha) ? new CornerRadius(8) : new CornerRadius(0);
-        }
-        if (TitleBarBorder != null)
-        {
-            TitleBarBorder.CornerRadius = (!maximized && hasAlpha) ? new CornerRadius(7, 7, 0, 0) : new CornerRadius(0);
         }
         if (ResizeHandlesLayer != null)
             ResizeHandlesLayer.IsVisible = !maximized;
