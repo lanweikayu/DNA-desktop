@@ -5,6 +5,7 @@
         x:Class="DnaLinuxDesktop.Views.MainWindow"
         x:DataType="vm:MainWindowViewModel"
         Title="{Binding L[AppTitle]}"
+        Icon="/Assets/dna-logo.png"
         Width="1380"
         Height="840"
         MinWidth="1080"

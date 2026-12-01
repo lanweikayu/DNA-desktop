@@ -44,7 +44,9 @@ chmod 755 "${STAGE_DIR}/usr/local/DNA/tools/"*
 
 # Copy icon
 cp -a "${SRC_APP}/Assets/dna-logo.svg" "${STAGE_DIR}/usr/local/DNA/dna-logo.svg"
-cp -a "${SRC_APP}/Assets/dna-logo.svg" "${STAGE_DIR}/usr/share/pixmaps/dna-linux-desktop.svg"
+install -Dm644 "${SRC_APP}/Assets/dna-logo.svg" "${STAGE_DIR}/usr/share/icons/hicolor/scalable/apps/dna-linux-desktop.svg"
+install -Dm644 "${SRC_APP}/Assets/dna-logo.png" "${STAGE_DIR}/usr/share/icons/hicolor/256x256/apps/dna-linux-desktop.png"
+install -m644 "${SRC_APP}/Assets/dna-logo.png" "${STAGE_DIR}/usr/share/pixmaps/dna-linux-desktop.png"
 
 echo ">>> [3/5] Writing launcher /usr/local/bin/DNA, /usr/local/bin/dna-mcp & desktop entry..."
 cat > "${STAGE_DIR}/usr/local/bin/DNA" << 'EOF'
