@@ -53,12 +53,16 @@
           <WrapPanel>
             <Button Content="保存 (Ctrl+S)" Command="{Binding SaveCommand}" IsEnabled="{Binding CanSave}"
                     Classes="primary-btn" Padding="12,5" FontSize="12" Margin="0,0,8,0" />
-            <Button Content="撤销" Click="OnUndoClick" Classes="tool-btn" Margin="0,0,4,0" />
-            <Button Content="重做" Click="OnRedoClick" Classes="tool-btn" Margin="0,0,8,0" />
+            <Button x:Name="HistoryBackButton" Content="←" Command="{Binding HistoryBackCommand}"
+                    AutomationProperties.Name="撤销上一步 (Ctrl+Z)" ToolTip.Tip="撤销上一步 (Ctrl+Z)" Classes="tool-btn" Margin="0,0,4,0" />
+            <Button x:Name="HistoryForwardButton" Content="→" Command="{Binding HistoryForwardCommand}"
+                    AutomationProperties.Name="恢复撤销的一步 (Ctrl+Y)" ToolTip.Tip="恢复撤销的一步 (Ctrl+Y)" Classes="tool-btn" Margin="0,0,4,0" />
+            <Button x:Name="RestoreOpenedButton" Content="重做" Command="{Binding RestoreOpenedCommand}"
+                    AutomationProperties.Name="恢复为本次打开时的内容，不写入文件" ToolTip.Tip="恢复为本次打开时的内容，不写入文件" Classes="tool-btn" Margin="0,0,4,0" />
+            <Button x:Name="RestoreSavedButton" Content="回退" Command="{Binding RestoreSavedCommand}"
+                    AutomationProperties.Name="恢复为最近一次保存的内容，不写入文件" ToolTip.Tip="恢复为最近一次保存的内容，不写入文件" Classes="tool-btn" Margin="0,0,4,0" />
             <Button Content="复制" Click="OnCopyClick" Classes="tool-btn" Margin="0,0,4,0" />
             <Button Content="粘贴" Click="OnPasteClick" IsEnabled="{Binding !IsReadOnly}" Classes="tool-btn" Margin="0,0,4,0" />
-            <Button Content="粘贴替换" Click="OnPasteReplaceClick" IsEnabled="{Binding !IsReadOnly}" Classes="tool-btn"
-                    ToolTip.Tip="用剪贴板内容替换当前选中文本（或当前查找到的匹配项）" Margin="0,0,8,0" />
             <Button Content="查找 / 替换" Command="{Binding ToggleFindBarCommand}" Classes="tool-btn" Margin="0,0,10,0" />
             <CheckBox IsChecked="{Binding WordWrap}" VerticalAlignment="Center" Margin="0,0,6,0">
               <TextBlock Text="自动换行" FontSize="12" />
@@ -105,6 +109,7 @@
         <!-- Editor Body -->
         <Grid Grid.Row="4">
           <TextBox x:Name="EditorTextBox"
+                   IsUndoEnabled="False"
                    CuttingToClipboard="OnCuttingToClipboard"
                    ClearSelectionOnLostFocus="False"
                    IsVisible="{Binding !HasLoadError}"

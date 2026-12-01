@@ -20,6 +20,8 @@ Dispatcher.UIThread.Post(async () =>
         try { await CheckCut(useMenu); }
         catch (Exception ex) { Console.Error.WriteLine($"FAIL {(useMenu ? "context menu" : "Ctrl+X")}: {ex}"); errors++; }
     }
+    try { HistoryTests.Run(); }
+    catch (Exception ex) { Console.Error.WriteLine($"FAIL history: {ex}"); errors++; }
     completed = true;
     stop.Cancel();
 });
@@ -74,9 +76,9 @@ static async Task CheckCut(bool useMenu)
         Check(await clipboard.GetTextAsync().WaitAsync(TimeSpan.FromSeconds(3)) == selection, "clipboard payload");
         Check(editor.Text == remaining && vm.Content == remaining && vm.IsDirty, "post-cut text and binding");
         Check(editor.CaretIndex == prefix.Length && editor.SelectionStart == editor.SelectionEnd, "collapsed selection");
-        editor.Undo();
+        Shortcut(editor, Key.Z);
         Check(editor.Text == original && vm.Content == original && !vm.IsDirty, "one-step undo");
-        editor.Redo();
+        Shortcut(editor, Key.Y);
         Check(editor.Text == remaining && vm.Content == remaining && vm.IsDirty, "one-step redo");
         Check(vm.SaveDocument() && !vm.IsDirty && File.ReadAllText(scratch.Path) == remaining, "saved text");
         // Copy remains non-destructive, and guarded cuts must not replace its payload.
@@ -102,6 +104,14 @@ static async Task CheckCut(bool useMenu)
     {
         if (!ok) throw new Exception($"{(useMenu ? "context menu" : "Ctrl+X")}: {what}");
     }
+}
+
+static void Shortcut(TextBox editor, Key key)
+{
+    editor.Focus();
+    editor.RaiseEvent(new KeyEventArgs { RoutedEvent = InputElement.KeyDownEvent,
+        Key = key, KeyModifiers = KeyModifiers.Control });
+    Dispatcher.UIThread.RunJobs();
 }
 
 // Load the actual app resources, without initializing user settings or the main window.

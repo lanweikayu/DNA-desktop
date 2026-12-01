@@ -18,6 +18,7 @@ public partial class TextEditorWindow : Window
         DataContextChanged += OnDataContextChanged;
         PropertyChanged += OnWinPropertyChanged;
         KeyDown += OnEditorWindowKeyDown;
+        EditorTextBox.AddHandler(KeyDownEvent, OnHistoryKeyDown, RoutingStrategies.Tunnel);
         EditorTextBox.PropertyChanged += OnEditorTextBoxPropertyChanged;
     }
 
@@ -152,40 +153,21 @@ public partial class TextEditorWindow : Window
             editor.SelectedText = string.Empty;
     }
 
-    private void OnUndoClick(object? sender, RoutedEventArgs e) => EditorTextBox.Undo();
-    private void OnRedoClick(object? sender, RoutedEventArgs e) => EditorTextBox.Redo();
+    private void OnHistoryKeyDown(object? sender, KeyEventArgs e)
+    {
+        var command = (e.KeyModifiers, e.Key) switch
+        {
+            (KeyModifiers.Control, Key.Z) => _vm?.HistoryBackCommand,
+            (KeyModifiers.Control, Key.Y) or (KeyModifiers.Control | KeyModifiers.Shift, Key.Z) => _vm?.HistoryForwardCommand,
+            _ => null
+        };
+        if (command == null) return;
+        if (command.CanExecute(null)) command.Execute(null);
+        e.Handled = true;
+    }
+
     private void OnCopyClick(object? sender, RoutedEventArgs e) => EditorTextBox.Copy();
     private void OnPasteClick(object? sender, RoutedEventArgs e) => EditorTextBox.Paste();
-
-    private async void OnPasteReplaceClick(object? sender, RoutedEventArgs e)
-    {
-        if (_vm == null || _vm.IsReadOnly) return;
-        var clipboard = TopLevel.GetTopLevel(this)?.Clipboard;
-        if (clipboard == null) return;
-        var clipText = await clipboard.GetTextAsync();
-        if (clipText == null) return;
-
-        int selStart = Math.Min(EditorTextBox.SelectionStart, EditorTextBox.SelectionEnd);
-        int selEnd = Math.Max(EditorTextBox.SelectionStart, EditorTextBox.SelectionEnd);
-        int selLen = selEnd - selStart;
-
-        if (selLen > 0)
-        {
-            _vm.ReplaceAtSelection(selStart, selLen, clipText);
-            _vm.StatusNotice = "已用剪贴板内容替换选中文本";
-        }
-        else if (!string.IsNullOrEmpty(_vm.SearchText))
-        {
-            _vm.ReplaceText = clipText;
-            _vm.ReplaceCurrent();
-        }
-        else
-        {
-            int caret = EditorTextBox.CaretIndex;
-            _vm.ReplaceAtSelection(caret, 0, clipText);
-            _vm.StatusNotice = "已在光标处粘贴";
-        }
-    }
 
     private async void OnPasteToReplaceClick(object? sender, RoutedEventArgs e)
     {

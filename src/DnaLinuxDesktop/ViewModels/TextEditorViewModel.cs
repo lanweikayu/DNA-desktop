@@ -14,6 +14,12 @@ public partial class TextEditorViewModel : ObservableObject
     private readonly string? _archiveEntryPath;
     private readonly Action? _onSavedCallback;
 
+    // Store only the changed span, not a full document for every keystroke.
+    private sealed record Edit(int Start, string Removed, string Inserted);
+    private readonly List<Edit> _history = new();
+    private int _position;
+    private bool _navigating;
+    private string _openedSnapshot = string.Empty;
     private string _savedSnapshot = string.Empty;
     private bool _hasUtf8Bom;
     private bool _useCrLf;
@@ -124,7 +130,7 @@ public partial class TextEditorViewModel : ObservableObject
         var normalized = text.Replace("\r\n", "\n").Replace('\r', '\n');
 
         _suppressDirty = true;
-        _savedSnapshot = normalized;
+        _openedSnapshot = _savedSnapshot = normalized;
         Content = normalized;
         IsDirty = false;
         _suppressDirty = false;
@@ -132,11 +138,23 @@ public partial class TextEditorViewModel : ObservableObject
         OnPropertyChanged(nameof(WindowTitle));
     }
 
-    partial void OnContentChanged(string value)
+    partial void OnContentChanged(string? oldValue, string newValue)
     {
         if (!_suppressDirty)
         {
-            IsDirty = !string.Equals(value, _savedSnapshot, StringComparison.Ordinal);
+            if (!_navigating)
+            {
+                oldValue ??= string.Empty;
+                int start = 0, oldEnd = oldValue.Length, newEnd = newValue.Length;
+                while (start < oldEnd && start < newEnd && oldValue[start] == newValue[start]) start++;
+                while (oldEnd > start && newEnd > start && oldValue[oldEnd - 1] == newValue[newEnd - 1])
+                { oldEnd--; newEnd--; }
+                _history.RemoveRange(_position, _history.Count - _position);
+                _history.Add(new Edit(start, oldValue[start..oldEnd], newValue[start..newEnd]));
+                _position++;
+            }
+            IsDirty = !string.Equals(newValue, _savedSnapshot, StringComparison.Ordinal);
+            RefreshHistoryCommands();
             OnPropertyChanged(nameof(WindowTitle));
         }
         UpdateStats();
@@ -276,16 +294,50 @@ public partial class TextEditorViewModel : ObservableObject
         SelectionRequested?.Invoke(_matchOffsets[CurrentMatchIndex], SearchText.Length);
     }
 
-    public bool ReplaceAtSelection(int selStart, int selLength, string replacement)
+    private bool CanGoBack() => CanSave && _position > 0;
+    private bool CanGoForward() => CanSave && _position < _history.Count;
+    private bool CanRestoreOpened() => CanSave && Content != _openedSnapshot;
+    private bool CanRestoreSaved() => CanSave && IsDirty;
+
+    [RelayCommand(CanExecute = nameof(CanGoBack))]
+    private void HistoryBack() => Navigate(forward: false);
+
+    [RelayCommand(CanExecute = nameof(CanGoForward))]
+    private void HistoryForward() => Navigate(forward: true);
+
+    private void Navigate(bool forward)
     {
-        if (IsReadOnly || string.IsNullOrEmpty(Content) && selLength > 0)
-            return false;
-        selStart = Math.Clamp(selStart, 0, Content.Length);
-        selLength = Math.Clamp(selLength, 0, Content.Length - selStart);
-        Content = Content.Remove(selStart, selLength).Insert(selStart, replacement);
-        SelectionRequested?.Invoke(selStart, replacement.Length);
-        return true;
+        if (!(forward ? CanGoForward() : CanGoBack())) return;
+        var edit = _history[forward ? _position++ : --_position];
+        var remove = forward ? edit.Removed : edit.Inserted;
+        var insert = forward ? edit.Inserted : edit.Removed;
+        _navigating = true;
+        try { Content = Content.Remove(edit.Start, remove.Length).Insert(edit.Start, insert); }
+        finally { _navigating = false; }
+        SelectionRequested?.Invoke(edit.Start + insert.Length, 0);
     }
+
+    [RelayCommand(CanExecute = nameof(CanRestoreOpened))]
+    private void RestoreOpened()
+    {
+        if (CanRestoreOpened()) Content = _openedSnapshot;
+    }
+
+    [RelayCommand(CanExecute = nameof(CanRestoreSaved))]
+    private void RestoreSaved()
+    {
+        if (CanRestoreSaved()) Content = _savedSnapshot;
+    }
+
+    private void RefreshHistoryCommands()
+    {
+        HistoryBackCommand.NotifyCanExecuteChanged();
+        HistoryForwardCommand.NotifyCanExecuteChanged();
+        RestoreOpenedCommand.NotifyCanExecuteChanged();
+        RestoreSavedCommand.NotifyCanExecuteChanged();
+    }
+
+    partial void OnIsReadOnlyChanged(bool value) => RefreshHistoryCommands();
 
     [RelayCommand]
     public void ReplaceCurrent()
@@ -416,6 +468,7 @@ public partial class TextEditorViewModel : ObservableObject
 
             _savedSnapshot = normalized;
             IsDirty = false;
+            RefreshHistoryCommands();
             OnPropertyChanged(nameof(WindowTitle));
             StatusNotice = createdBackupName != null
                 ? $"已保存并生成 {createdBackupName} ({DateTime.Now:HH:mm:ss})"
