@@ -112,6 +112,46 @@ public partial class TextEditorWindow : Window
         }
     }
 
+    private async void OnCuttingToClipboard(object? sender, RoutedEventArgs e)
+    {
+        e.Handled = true; // Both the context menu and Ctrl+X raise this event.
+        var editor = EditorTextBox;
+        var vm = _vm;
+        if (vm == null || !editor.CanCut || Clipboard is not { } clipboard) return;
+
+        var text = editor.Text;
+        var start = editor.SelectionStart;
+        var end = editor.SelectionEnd;
+        var selected = editor.SelectedText;
+        try
+        {
+            var write = clipboard.SetTextAsync(selected);
+            // X11 can already serve the new text while SetTextAsync is still
+            // waiting for SAVE_TARGETS. Confirm delivery before deleting anything.
+            if (!write.IsCompleted && OperatingSystem.IsLinux())
+            {
+                var read = clipboard.GetTextAsync();
+                await Task.WhenAny(write, read).WaitAsync(TimeSpan.FromSeconds(3));
+                if (!write.IsCompleted && await read != selected)
+                {
+                    vm.StatusNotice = "无法确认剪贴板内容，未删除选区";
+                    return;
+                }
+            }
+            if (write.IsCompleted || !OperatingSystem.IsLinux()) await write;
+        }
+        catch (Exception ex)
+        {
+            vm.StatusNotice = $"剪切失败，未删除选区：{ex.Message}";
+            return;
+        }
+
+        // Never delete a different selection or a subsequently edited document.
+        if (_vm == vm && editor.CanCut && ReferenceEquals(editor.Text, text) &&
+            editor.SelectionStart == start && editor.SelectionEnd == end)
+            editor.SelectedText = string.Empty;
+    }
+
     private void OnUndoClick(object? sender, RoutedEventArgs e) => EditorTextBox.Undo();
     private void OnRedoClick(object? sender, RoutedEventArgs e) => EditorTextBox.Redo();
     private void OnCopyClick(object? sender, RoutedEventArgs e) => EditorTextBox.Copy();

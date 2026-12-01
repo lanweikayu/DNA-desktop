@@ -105,6 +105,8 @@
         <!-- Editor Body -->
         <Grid Grid.Row="4">
           <TextBox x:Name="EditorTextBox"
+                   CuttingToClipboard="OnCuttingToClipboard"
+                   ClearSelectionOnLostFocus="False"
                    IsVisible="{Binding !HasLoadError}"
                    Text="{Binding Content}"
                    IsReadOnly="{Binding IsReadOnly}"
