@@ -9,7 +9,9 @@ import bz2
 import io
 import lzma
 import os
+import re
 import struct
+import time
 import threading
 import zipfile
 from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -46,22 +48,35 @@ class HttpRangeFile(io.RawIOBase):
     def __init__(self, url: str, timeout: float = 30.0):
         import httpx
         self.url = url
-        self.client = httpx.Client(follow_redirects=True, timeout=timeout)
-        r = self.client.head(url)
-        if r.status_code >= 400 or "content-length" not in {k.lower() for k in r.headers}:
-            # Fallback to 0-0 Range GET for servers blocking HEAD
-            r = self.client.get(url, headers={"Range": "bytes=0-0"})
-            if r.status_code == 206 and "content-range" in {k.lower() for k in r.headers}:
-                cr = r.headers.get("Content-Range", "")
-                self.size = int(cr.split("/")[-1])
-            else:
-                raise ValueError(f"远程链接不支持分段读取 (HTTP {r.status_code}): {url}")
-        else:
-            self.size = int(r.headers.get("Content-Length", "0"))
-            if self.size <= 0:
-                raise ValueError(f"无法获取远程文件大小: {url}")
+        self.client = httpx.Client(follow_redirects=True, timeout=timeout,
+                                   headers={"Accept-Encoding": "identity"})
+        try:
+            # HEAD does not establish Range support. Never buffer a probe body:
+            # a CDN ignoring Range can instead return the entire firmware.
+            with self.client.stream("GET", url, headers={"Range": "bytes=0-0"}) as r:
+                self.size = self._check_range(r, 0, 0)
+                self.url = str(r.url)
+        except BaseException:
+            self.client.close()
+            raise
+        self._tail = None
         self.pos = 0
         self._lock = threading.Lock()
+
+    @staticmethod
+    def _check_range(response, start, end):
+        if response.status_code != 206:
+            raise ValueError(f"服务器未返回分段数据 (HTTP {response.status_code})")
+        match = re.fullmatch(r"bytes (\d+)-(\d+)/(\d+)", response.headers.get("Content-Range", ""), re.I)
+        if not match:
+            raise ValueError("无效的 HTTP Content-Range")
+        first, last, total = map(int, match.groups())
+        length = response.headers.get("Content-Length")
+        if ((first, last) != (start, end) or total <= end
+                or (length is not None and int(length) != end - start + 1)
+                or response.headers.get("Content-Encoding", "identity").lower() != "identity"):
+            raise ValueError("HTTP 分段响应与请求不匹配")
+        return total
 
     def readable(self) -> bool:
         return True
@@ -88,23 +103,43 @@ class HttpRangeFile(io.RawIOBase):
 
     def readinto(self, b) -> int:
         with self._lock:
-            if self.pos >= self.size:
+            if not len(b) or self.pos >= self.size:
                 return 0
             size = min(len(b), self.size - self.pos)
             end = self.pos + size - 1
-            headers = {"Range": f"bytes={self.pos}-{end}"}
-            n = 0
-            with self.client.stream("GET", self.url, headers=headers) as r:
-                if r.status_code not in (200, 206):
-                    raise OSError(f"HTTP Range request failed: {r.status_code}")
-                for chunk in r.iter_bytes(65536):
-                    take = min(len(chunk), size - n)
-                    b[n : n + take] = chunk[:take]
-                    n += take
-                    if n >= size:
-                        break
-            self.pos += n
-            return n
+            # zipfile probes EOCD, ZIP64 and the central directory via nearby
+            # backward seeks; on a high-latency link each seek otherwise costs
+            # another round trip. Cache only the maximum ZIP comment + EOCD.
+            tail_start = max(0, self.size - (65535 + 22))
+            if self.size > 65557 and self.pos >= tail_start:
+                if self._tail is None:
+                    self._tail = bytearray(self.size - tail_start)
+                    try:
+                        self._fetch(tail_start, self.size - 1, self._tail)
+                    except BaseException:
+                        self._tail = None
+                        raise
+                offset = self.pos - tail_start
+                b[:size] = self._tail[offset:offset + size]
+            else:
+                self._fetch(self.pos, end, b)
+            self.pos += size
+            return size
+
+    def _fetch(self, start, end, dest):
+        size = end - start + 1
+        headers = {"Range": f"bytes={start}-{end}"}
+        n = 0
+        with self.client.stream("GET", self.url, headers=headers) as r:
+            if self._check_range(r, start, end) != self.size:
+                raise ValueError("远程文件大小已改变")
+            for chunk in r.iter_raw(65536):
+                if n + len(chunk) > size:
+                    raise ValueError("HTTP 分段数据过长")
+                dest[n:n + len(chunk)] = chunk
+                n += len(chunk)
+            if n != size:
+                raise ValueError("HTTP 分段数据不完整")
 
     def close(self) -> None:
         self.client.close()
@@ -182,25 +217,31 @@ def open_payload_source(source: str):
     cleanups = []
     if is_url:
         raw = HttpRangeFile(source)
-        cleanups.append(raw.close)
         base = io.BufferedReader(raw, buffer_size=262144)
+        cleanups.append(base.close)
     else:
         if not os.path.isfile(source):
             raise FileNotFoundError(f"文件不存在: {source}")
         base = open(source, "rb")
         cleanups.append(base.close)
 
-    magic = base.read(4)
-    base.seek(0)
-    if magic == PAYLOAD_MAGIC:
-        return base, lambda: [c() for c in reversed(cleanups)]
-    if magic[:2] == b"PK":
-        payload_stream, zf = _locate_payload_in_zip(base)
-        cleanups.append(zf.close)
-        return payload_stream, lambda: [c() for c in reversed(cleanups)]
-    for c in reversed(cleanups):
-        c()
-    raise ValueError(f"不支持的 payload 来源格式 (magic={magic!r}): {source}")
+    def cleanup():
+        for close in reversed(cleanups):
+            close()
+
+    try:
+        magic = base.read(4)
+        base.seek(0)
+        if magic == PAYLOAD_MAGIC:
+            return base, cleanup
+        if magic[:2] == b"PK":
+            payload_stream, zf = _locate_payload_in_zip(base)
+            cleanups.extend((zf.close, payload_stream.close))
+            return payload_stream, cleanup
+        raise ValueError(f"不支持的 payload 来源格式 (magic={magic!r}): {source}")
+    except BaseException:
+        cleanup()
+        raise
 
 
 def parse_payload_manifest(stream) -> Tuple[um.DeltaArchiveManifest, int]:
@@ -318,13 +359,20 @@ def extract_payload_partitions(
                 ops = sorted(part.operations, key=lambda o: o.data_offset)
                 with ThreadPoolExecutor(max_workers=workers) as pool:
                     futures = []
-                    for op in ops:
+                    last_log = time.monotonic()
+                    for i, op in enumerate(ops, 1):
                         if op.type == op_enum.ZERO:
                             futures.append(pool.submit(process_chunk, op, b""))
                         else:
                             stream.seek(data_offset + op.data_offset, os.SEEK_SET)
                             raw_bytes = stream.read(op.data_length)
+                            if len(raw_bytes) != op.data_length:
+                                raise ValueError(f"{pname}: 分区操作数据不完整")
                             futures.append(pool.submit(process_chunk, op, raw_bytes))
+                        now = time.monotonic()
+                        if now - last_log >= 3:
+                            print(f"> {pname}: 已读取 {i}/{len(ops)} 个操作", flush=True)
+                            last_log = now
                         # Bound memory usage by draining batches
                         if len(futures) >= workers * 4:
                             for fut in as_completed(futures):

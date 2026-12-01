@@ -135,6 +135,20 @@ public partial class WorkspaceViewModel : ObservableObject
     [ObservableProperty] private string _binCloudUrl = string.Empty;
     public ObservableCollection<SelectableOption> BinPartitions { get; } = new();
 
+    private void ResetBinPartitions()
+    {
+        ParseBinSourceCommand.Cancel();
+        BinPartitions.Clear();
+    }
+
+    partial void OnIsBinLocalModeChanged(bool value) => ResetBinPartitions();
+    partial void OnBinCloudUrlChanged(string value) => ResetBinPartitions();
+    partial void OnBinLocalPathChanged(string value) => ResetBinPartitions();
+    partial void OnSelectedActionChanged(WorkspaceActionKind value)
+    {
+        if (value != WorkspaceActionKind.ExtractBin) ResetBinPartitions();
+    }
+
     // ===== Extract Super =====
     public ObservableCollection<SelectableOption> SuperFiles { get; } = new();
     [ObservableProperty] private SelectableOption? _selectedSuperFile;
@@ -240,7 +254,11 @@ public partial class WorkspaceViewModel : ObservableObject
     }
 
     [RelayCommand]
-    private void BackToHome() => _onBackToHome();
+    private void BackToHome()
+    {
+        ResetBinPartitions();
+        _onBackToHome();
+    }
 
     [RelayCommand]
     private void SelectMenuAction(string actionName)
@@ -396,8 +414,8 @@ public partial class WorkspaceViewModel : ObservableObject
         foreach (var item in SuperPartitions) item.IsSelected = false;
     }
 
-    [RelayCommand]
-    private async Task ParseBinSourceAsync()
+    [RelayCommand(IncludeCancelCommand = true)]
+    private async Task ParseBinSourceAsync(CancellationToken ct)
     {
         ActionNotice = string.Empty;
         BinPartitions.Clear();
@@ -407,11 +425,22 @@ public partial class WorkspaceViewModel : ObservableObject
             ActionNotice = IsBinLocalMode ? "请先选择本地刷机包 (.zip) 或 payload.bin 文件" : "请输入云端刷机包链接 (http/https)";
             return;
         }
-        var parts = await DnaEngineService.Instance.ListPayloadPartitionsAsync(src);
-        foreach (var p in parts)
-            BinPartitions.Add(p);
-        if (parts.Count == 0)
-            ActionNotice = "解析失败或未找到分区，请查看左侧日志终端排查。";
+        try
+        {
+            var parts = await DnaEngineService.Instance.ListPayloadPartitionsAsync(src, ct);
+            ct.ThrowIfCancellationRequested();
+            foreach (var p in parts) BinPartitions.Add(p);
+            ActionNotice = parts.Count == 0 ? "解析失败或未找到分区，请查看左侧日志终端排查。" : string.Empty;
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            Terminal.Info("已取消解析 Payload 分区表。");
+        }
+        catch (Exception ex)
+        {
+            Terminal.Error($"解析 Payload 分区表失败：{ex.Message}");
+            ActionNotice = "解析失败，请查看左侧日志终端排查。";
+        }
     }
 
     [RelayCommand]
@@ -450,7 +479,7 @@ public partial class WorkspaceViewModel : ObservableObject
                 await ExecuteRunPluginAsync();
                 break;
             case WorkspaceActionKind.ExtractBin:
-                await ExecuteExtractBinAsync();
+                if (!await ExecuteExtractBinAsync()) return;
                 break;
             case WorkspaceActionKind.ExtractBr:
             case WorkspaceActionKind.ExtractDat:
@@ -511,15 +540,20 @@ public partial class WorkspaceViewModel : ObservableObject
         await PluginService.Instance.ExecutePluginAsync(SelectedPlugin, ProjectName, ProjectPath, dict);
     }
 
-    private async Task ExecuteExtractBinAsync()
+    private async Task<bool> ExecuteExtractBinAsync()
     {
         var src = IsBinLocalMode ? BinLocalPath.Trim() : BinCloudUrl.Trim();
         if (string.IsNullOrWhiteSpace(src))
         {
             ActionNotice = "请先填写本地文件或云端链接！";
-            return;
+            return false;
         }
         var chosen = BinPartitions.Where(p => p.IsSelected).Select(p => p.Value).ToList();
+        if (chosen.Count == 0)
+        {
+            ActionNotice = BinPartitions.Count == 0 ? "请先解析分区，再勾选要提取的分区。" : "请至少勾选一个分区；要提取全部分区，请点「全选」。";
+            return false;
+        }
         var args = new List<string>
         {
             "payload-extract", src,
@@ -528,6 +562,7 @@ public partial class WorkspaceViewModel : ObservableObject
             "--auto", AutoExtractImgs ? "1" : "0"
         };
         await DnaEngineService.Instance.RunStreamingAsync(args, "分解 payload.bin");
+        return true;
     }
 
     private async Task ExecuteExtractFilesAsync()

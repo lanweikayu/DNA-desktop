@@ -95,6 +95,7 @@ public class LocalizationService : INotifyPropertyChanged
         ["LocalExtract"] = ("本地", "Local"),
         ["CloudExtract"] = ("云端", "Cloud"),
         ["ChooseFile"] = ("浏览", "Browse"),
+        ["ReadingPayload"] = ("正在读取 Payload 分区表…", "Reading Payload partition table…"),
         ["ParsePartitions"] = ("解析分区", "Parse"),
         ["SelectPartitions"] = ("选择分区", "Partitions"),
         ["PackMethod"] = ("打包方式", "Filesystem"),

@@ -237,6 +237,38 @@ Console.WriteLine("  [OK] PluginService verified");
 var ws = new WorkspaceViewModel(() => { });
 ws.LoadProject("DNA_unit_alpha", path1!);
 Assert(!ws.HasSelectedAction, "Pane 3 MUST be empty by default");
+ws.SelectMenuActionCommand.Execute("ExtractBin");
+ws.IsBinCloudMode = true;
+ws.BinCloudUrl = "https://example.invalid/ota.zip";
+await ws.ExecuteActiveActionCommand.ExecuteAsync(null);
+Assert(ws.ActionNotice.Contains("先解析"), "An unparsed payload must not extract everything");
+ws.BinPartitions.Add(new() { Value = "vbmeta" });
+await ws.ExecuteActiveActionCommand.ExecuteAsync(null);
+Assert(ws.ActionNotice.Contains("至少勾选"), "An empty partition selection must not extract everything");
+ws.SelectAllBinPartitionsCommand.Execute(null);
+ws.BinCloudUrl += "?other";
+Assert(ws.BinPartitions.Count == 0, "Changing source must discard stale selections");
+// Accept the engine's HTTP connection but withhold the response. Cancellation
+// must interrupt the live parser, not just dismiss the progress indicator.
+using (var stalled = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback, 0))
+{
+    stalled.Start();
+    var port = ((System.Net.IPEndPoint)stalled.LocalEndpoint).Port;
+    ws.BinCloudUrl = $"http://127.0.0.1:{port}/ota.zip";
+    var parsing = ws.ParseBinSourceCommand.ExecuteAsync(null);
+    try
+    {
+        using var connection = await stalled.AcceptTcpClientAsync().WaitAsync(TimeSpan.FromSeconds(10));
+        Assert(ws.ParseBinSourceCommand.IsRunning, "Pending parser should expose its busy state");
+        ws.ParseBinSourceCancelCommand.Execute(null);
+        await parsing.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert(ws.BinPartitions.Count == 0 && !ws.ParseBinSourceCommand.IsRunning, "Cancellation must finish without stale partitions");
+        var stream = connection.GetStream();
+        var buf = new byte[2048];
+        while (await stream.ReadAsync(buf).AsTask().WaitAsync(TimeSpan.FromSeconds(5)) != 0) { }
+    }
+    finally { ws.ParseBinSourceCommand.Cancel(); }
+}
 ws.SelectMenuActionCommand.Execute("RepackImg");
 Assert(ws.SelectMenuActionCommand.CanExecute("ExtractImg"), "Menu buttons MUST stay enabled during scan (no flicker)");
 Assert(ws.HasSelectedAction && ws.ShowRepackFormatRawSparse && !ws.ShowRepackBrLevel, "RepackImg rules mismatch");

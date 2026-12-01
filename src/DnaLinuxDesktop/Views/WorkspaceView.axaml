@@ -179,6 +179,12 @@
 
               <Button Content="{Binding L[ParsePartitions]}" Command="{Binding ParseBinSourceCommand}" HorizontalAlignment="Stretch" />
 
+              <StackPanel Spacing="4" IsVisible="{Binding ParseBinSourceCommand.IsRunning}">
+                <TextBlock Text="{Binding L[ReadingPayload]}" />
+                <ProgressBar IsIndeterminate="{Binding ParseBinSourceCommand.IsRunning}" />
+                <Button Content="{Binding L[Cancel]}" Command="{Binding ParseBinSourceCancelCommand}" />
+              </StackPanel>
+
               <CheckBox Content="{Binding L[AutoExtractImg]}" IsChecked="{Binding AutoExtractImgs}" />
 
               <Grid ColumnDefinitions="*,Auto,Auto">

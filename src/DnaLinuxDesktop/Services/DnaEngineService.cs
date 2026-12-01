@@ -109,7 +109,7 @@ public class DnaEngineService
         }
     }
 
-    public async Task<(int ExitCode, string Stdout, string Stderr)> RunCaptureAsync(IReadOnlyList<string> args)
+    public async Task<(int ExitCode, string Stdout, string Stderr)> RunCaptureAsync(IReadOnlyList<string> args, CancellationToken ct = default)
     {
         var psi = BuildPsi(args);
         using var proc = new Process { StartInfo = psi };
@@ -117,7 +117,16 @@ public class DnaEngineService
             return (-1, string.Empty, "Failed to start python3");
         var outTask = proc.StandardOutput.ReadToEndAsync();
         var errTask = proc.StandardError.ReadToEndAsync();
-        await proc.WaitForExitAsync();
+        try
+        {
+            await proc.WaitForExitAsync(ct);
+        }
+        catch (OperationCanceledException)
+        {
+            try { proc.Kill(entireProcessTree: true); } catch (InvalidOperationException) { }
+            await Task.WhenAll(proc.WaitForExitAsync(), outTask, errTask);
+            throw;
+        }
         return (proc.ExitCode, await outTask, await errTask);
     }
 
@@ -176,10 +185,10 @@ public class DnaEngineService
         }
     }
 
-    public async Task<List<SelectableOption>> ListPayloadPartitionsAsync(string source)
+    public async Task<List<SelectableOption>> ListPayloadPartitionsAsync(string source, CancellationToken ct = default)
     {
         TerminalLogService.Instance.Info($"正在解析 Payload 分区表: {source}");
-        var (rc, stdout, stderr) = await RunCaptureAsync(new[] { "payload-list", source });
+        var (rc, stdout, stderr) = await RunCaptureAsync(new[] { "payload-list", source }, ct);
         if (rc != 0)
         {
             TerminalLogService.Instance.Error($"解析 Payload 失败: {stderr.Trim()}");
