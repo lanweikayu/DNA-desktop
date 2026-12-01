@@ -25,6 +25,25 @@ Console.WriteLine($"  [OK] ProjectService input/decomp/out layout + duplicate re
 var fmVm = new FileManagerViewModel();
 var inpDir = Path.Combine(path1!, "input");
 var outDir = Path.Combine(path1!, "out");
+// Exercise the same activation path as a double-click, independent of selection.
+var requests = new List<(string Kind, string Path)>();
+fmVm.OpenFileAsTextRequested += path => requests.Add(("text", path));
+fmVm.OpenFileAsArchiveRequested += path => requests.Add(("archive", path));
+foreach (var (name, kind) in new[] {
+    ("a.json", "text"), ("build.PROP", "text"), ("notes.txt", "text"), ("manifest.Xml", "text"),
+    ("policy.cil", "text"), ("hosts", "text"), (".env", "text"), (".hidden.JsOn", "text"),
+    ("backup.zip", "archive"), ("app.APK", "archive"), ("classes.v2.JaR", "archive"),
+    ("backup.zip.bak", ""), ("system.img", "") })
+{
+    var path = Path.Combine(inpDir, name);
+    fmVm.OpenEntry(new() { Name = name, FullPath = path });
+    Assert(kind == "" ? requests.Count == 0 : requests.SequenceEqual(new[] { (kind, path) }), $"Wrong opener: {name}");
+    requests.Clear();
+}
+var namedDirectory = Directory.CreateDirectory(Path.Combine(inpDir, "folder.apk"));
+fmVm.OpenEntry(new() { Name = namedDirectory.Name, FullPath = namedDirectory.FullName, IsDirectory = true });
+Assert(fmVm.CurrentPath == namedDirectory.FullName && requests.Count == 0, "Directory must navigate, not open an archive");
+namedDirectory.Delete();
 File.WriteAllText(Path.Combine(inpDir, "a.txt"), "1");
 File.WriteAllText(Path.Combine(inpDir, "b.txt"), "2");
 File.WriteAllText(Path.Combine(inpDir, "c.txt"), "3");

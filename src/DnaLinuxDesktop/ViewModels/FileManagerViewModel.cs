@@ -307,7 +307,23 @@ public partial class FileManagerViewModel : ObservableObject
     {
         if (entry == null) return;
         if (entry.IsDirectory)
+        {
             NavigateTo(entry.FullPath);
+            return;
+        }
+
+        // A leading dot alone marks a hidden filename, not an extension.
+        var name = Path.GetFileName(entry.FullPath);
+        var extension = name.LastIndexOf('.') > 0 ? Path.GetExtension(name) : string.Empty;
+        switch (extension.ToLowerInvariant())
+        {
+            case "": case ".json": case ".prop": case ".txt": case ".xml": case ".cil":
+                OpenFileAsTextRequested?.Invoke(entry.FullPath);
+                break;
+            case ".zip": case ".apk": case ".jar":
+                OpenFileAsArchiveRequested?.Invoke(entry.FullPath);
+                break;
+        }
     }
 
     public FileEntry? GetPrimaryEntry()
