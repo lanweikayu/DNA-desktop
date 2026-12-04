@@ -104,7 +104,7 @@ $app = Join-Path $env:ProgramFiles 'DNA Desktop'
 
 ### `dna_decomp_versions`：本地解包目录版本管理
 
-Agent 操作工程时遵循 [README 首节的分支与提交约定](../README.md#agent-操作-rom-工程的约定)。
+Agent 操作工程时遵循 README「本地版本管理」中的[分支与提交约定](../README.md#agent-操作-rom-工程的约定)。
 
 每次调用都传 `project`、`action`；其余字段按下表传入，不接受任意 Git 参数。先调用 `status`；仅当用户明确要为该工程启用版本管理时调用 `init`。未启用的工程不会因查询而创建仓库。版本管理范围为该工程的 `decomp\`，不包括 `input\` 或 `out\`。无推送、拉取或远程仓库操作。
 
