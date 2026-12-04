@@ -17,7 +17,6 @@ import fnmatch
 import json
 import ntpath
 import os
-import re
 import shutil
 import stat
 import subprocess
@@ -464,12 +463,13 @@ def tool_create_project(args: Dict[str, Any]) -> Any:
     raw = str(args.get("name", "")).strip()
     if not raw:
         raise ValueError("Project name cannot be empty")
-    if os.name == "nt":
-        if "/" in raw or "\\" in raw or ".." in raw or raw in (".", "DNA_") or os.path.isreserved(raw):
-            raise ValueError(f"Invalid Windows project name: {raw}")
-    elif not re.fullmatch(r"[A-Za-z0-9._-]+", raw):
-        raise ValueError("Project name may only contain letters, digits, '.', '_', '-'")
+    if "/" in raw or "\\" in raw or ".." in raw or "\0" in raw:
+        raise ValueError(f"Invalid project name: {raw}")
+    if os.name == "nt" and (raw == "." or os.path.isreserved(raw)):
+        raise ValueError(f"Invalid Windows project name: {raw}")
     proj_name = raw if raw.startswith("DNA_") else f"DNA_{raw}"
+    if proj_name == "DNA_":
+        raise ValueError("Project name cannot be empty")
     proj_path = resolve_dna_path(os.path.join(DNA_ROOT, proj_name))
     try:
         os.mkdir(proj_path)

@@ -90,8 +90,8 @@ public partial class TextEditorViewModel : ObservableObject
                 LoadError = $"文件体积较大 ({ArchivePreviewService.FormatBytes(fi.Length)})，超过内置编辑器 10 MB 文本上限";
                 return;
             }
-            IsReadOnly = fi.IsReadOnly;
             var raw = File.ReadAllBytes(path);
+            IsReadOnly = !FileManagerService.CanWriteContents(path);
             DecodeBytes(raw);
         }
         catch (Exception ex)

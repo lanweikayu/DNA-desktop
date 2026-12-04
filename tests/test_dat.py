@@ -2,6 +2,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src/engine"))
 from dna_cli import command_extract
@@ -56,3 +57,36 @@ class DatTests(unittest.TestCase):
         self.assertEqual(len(failure), 1)
         self.assertEqual(self.image.read_bytes(), self.data.read_bytes() + self.segment.read_bytes())
         self.assertTrue(self.transfer.exists())
+
+    def test_keep_or_delete_split_input_after_successful_extraction(self):
+        self.transfer.write_text("1\n1\nnew 2,0,1\n", encoding="utf-8")
+        self.data.write_bytes(b"A" * 31)
+        self.segment.write_bytes(b"B" * (BLOCK_SIZE - 31))
+        patch_file = self.input / "part.patch.dat"
+        patch_file.write_bytes(b"")
+        data = self.data.read_bytes() + self.segment.read_bytes()
+
+        def unpack(image, project, delete_src=False):
+            self.assertEqual(Path(image).read_bytes(), data)
+            self.assertEqual(project, self.project)
+            if delete_src:
+                Path(image).unlink()
+
+        with patch("dna_cli.extract_img_file", side_effect=unpack):
+            self.assertEqual(command_extract([self.data.name], self.project), ([self.data.name], []))
+            self.assertEqual(self.data.read_bytes(), data[:31])
+            self.assertEqual(self.segment.read_bytes(), data[31:])
+            self.assertEqual(command_extract([self.data.name], self.project, delete_src=True), ([self.data.name], []))
+        self.assertEqual(list(self.input.iterdir()), [])
+
+    def test_missing_middle_segment_leaves_sources_intact(self):
+        self.transfer.write_text("1\n1\nnew 2,0,1\n", encoding="utf-8")
+        second_segment = self.input / "part.new.dat.2"
+        second_segment.write_bytes(b"B" * BLOCK_SIZE)
+        self.data.write_bytes(b"C" * BLOCK_SIZE)
+        self.image.write_bytes(b"last output")
+        success, failure = command_extract([self.data.name], self.project, delete_src=True)
+        self.assertFalse(success)
+        self.assertEqual(len(failure), 1)
+        self.assertEqual(self.image.read_bytes(), b"last output")
+        self.assertTrue(self.data.is_file() and second_segment.is_file())

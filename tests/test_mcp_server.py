@@ -7,7 +7,7 @@ Tests:
   - Strict boolean coercion (bool("false") footgun prevention)
   - Sandbox & symlink escape blocking, binary read guard, ZIP-Slip / TAR-Slip blocking
   - Full ROM pipeline via MCP: EXT4/EROFS repack -> Super -> lpunpack -> img-simg -> img-dat-br -> zst-img -> extract -> plugin
-  - Project discovery and version management in the generated fixture
+  - Project listing, scanning and version history on an isolated generated project
 """
 import io
 import json

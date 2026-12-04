@@ -21,7 +21,7 @@ class PluginTests(unittest.TestCase):
         self.plugins = root / '.DNA' / 'plugins'
         self.plugins.mkdir(parents=True)
         env = patch.multiple(mcp, DNA_ROOT=str(root / 'DNA'), CONFIG_DIR=str(self.plugins.parent),
-                             PLUGINS_DIR=str(self.plugins))
+                             PLUGINS_DIR=str(self.plugins), SETTINGS_FILE=str(self.plugins.parent / "settings.json"))
         env.start()
         self.addCleanup(env.stop)
         (root / 'DNA' / 'DNA_sample').mkdir(parents=True)
@@ -50,6 +50,26 @@ class PluginTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'Undeclared'):
             mcp.tool_run_plugin(dict(args, parameters={'PATH': 'no'}))
 
+    def test_settings_and_manifest_accept_both_utf8_encodings(self):
+        plugin = self.make_plugin("declared", {})
+        for encoding in ("utf-8", "utf-8-sig"):
+            with self.subTest(encoding=encoding):
+                Path(mcp.SETTINGS_FILE).write_text('{"Theme": "Light"}', encoding=encoding)
+                (plugin / "plugin.json").write_text('{"name": "本地插件"}', encoding=encoding)
+                self.assertEqual(mcp.load_settings()["Theme"], "Light")
+                self.assertEqual([p["name"] for p in mcp.tool_list_plugins({})["plugins"]], ["本地插件"])
+
+    def test_gui_project_names(self):
+        name = "中文 工程"
+        project = mcp.tool_create_project({"name": name})
+        self.assertEqual(mcp.resolve_project(name), ("DNA_" + name, project["path"]))
+        self.assertTrue((Path(project["path"]) / "decomp/config").is_dir())
+        with self.assertRaises(FileExistsError):
+            mcp.tool_create_project({"name": name})
+        for invalid in ("DNA_", "a/b", "a\\\\b", "a..b", "a\\x00b"):
+            with self.subTest(invalid=invalid), self.assertRaises(ValueError):
+                mcp.tool_create_project({"name": invalid})
+
     def test_unsupported_plugins_are_not_listed_or_run(self):
         for name, meta in [('shell', {'entry': 'run.sh'}), ('interp', {'interpreter': 'sh'}),
                            ('inline', {'inline_command': 'not allowed'}), ('escape', {'entry': '../foo.py'}),
@@ -66,9 +86,10 @@ class PluginTests(unittest.TestCase):
 
     def test_registration_keys(self):
         for old in [False, True]:
-            db = self.plugins.parent / f'{old}.db'
+            db = self.plugins.parent / f'测试 # {old}.db'
             with closing(sqlite3.connect(db)) as con:
-                con.execute('CREATE TABLE mcp_servers (id TEXT PRIMARY KEY, name TEXT, server_config TEXT)')
+                description_column = ", description TEXT" if old else ""
+                con.execute(f'CREATE TABLE mcp_servers (id TEXT PRIMARY KEY, name TEXT, server_config TEXT{description_column})')
                 if old:
                     con.execute('INSERT INTO mcp_servers(id) VALUES (?)', (installer.LEGACY_IDS[0],))
                 con.commit()

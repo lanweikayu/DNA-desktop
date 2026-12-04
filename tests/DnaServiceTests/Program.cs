@@ -8,8 +8,11 @@ static void Assert(bool cond, string msg)
 }
 
 Console.WriteLine("=== C# Service & ViewModel Verification ===");
-var scratchHome = Directory.CreateTempSubdirectory("dna-service-test-");
+using var home = new TestHome();
+var scratchHome = home.Directory;
+Environment.SetEnvironmentVariable("HOME", scratchHome.FullName);
 Environment.SetEnvironmentVariable("DNA_HOME", scratchHome.FullName);
+Assert(AppPaths.HomeDir == scratchHome.FullName, "Refusing to run outside the isolated test home");
 
 // 1. ProjectService: DNA_ prefix, automatic input/decomp/out dirs, duplicate rejection
 ProjectService.Instance.DeleteProjects(new[] { "DNA_unit_alpha" });
@@ -190,16 +193,35 @@ var origBakSetting = SettingsService.Instance.Current.CreateTextBackup;
 try
 {
     SettingsService.Instance.Current.CreateTextBackup = true;
+    if (OperatingSystem.IsLinux())
+    {
+        var restrictedFile = Path.Combine(inpDir, "只读文本.txt");
+        File.WriteAllText(restrictedFile, "原文");
+        File.SetUnixFileMode(restrictedFile, UnixFileMode.UserRead | UnixFileMode.GroupRead | UnixFileMode.OtherRead);
+        // Root and users with effective write capabilities can still open a 0444 file for writing.
+        bool writable;
+        try { using var probe = File.Open(restrictedFile, FileMode.Open, FileAccess.Write, FileShare.ReadWrite); writable = true; }
+        catch (UnauthorizedAccessException) { writable = false; }
+        var readOnlyEditor = new TextEditorViewModel(restrictedFile);
+        Assert(readOnlyEditor.CanSave == writable && readOnlyEditor.IsReadOnly == !writable, "Editor must match effective write permissions on 0444 files");
+        Assert(File.ReadAllText(restrictedFile) == "原文", "Checking editability must preserve file contents");
+        File.SetUnixFileMode(restrictedFile, UnixFileMode.UserRead | UnixFileMode.UserWrite);
+        Assert(new TextEditorViewModel(restrictedFile).CanSave, "A writable file must remain editable");
+    }
     var bomFile = Path.Combine(inpDir, "BOM 注释.txt");
     File.WriteAllText(bomFile, "原文\r\n", new System.Text.UTF8Encoding(true));
     var bom = new TextEditorViewModel(bomFile);
     bom.ToggleLineEndingCommand.Execute(null);
     Assert(bom.IsDirty && bom.LineEndingDisplay == "LF", "Changing CRLF must dirty the document");
     bom.RestoreSavedCommand.Execute(null);
-    Assert(!bom.IsDirty && bom.LineEndingDisplay == "CRLF", "Restore must also restore saved line endings");
+    Assert(!bom.IsDirty && bom.LineEndingDisplay == "CRLF", "Restore saved line endings");
     bom.Content += "下一行\n";
     Assert(bom.SaveDocument() && File.ReadAllBytes(bomFile).SequenceEqual(
         new byte[] { 0xef, 0xbb, 0xbf }.Concat("原文\r\n下一行\r\n"u8.ToArray())), "Preserve UTF-8 BOM and CRLF");
+    bom.ToggleLineEndingCommand.Execute(null);
+    Assert(bom.SaveDocument() && bom.LineEndingDisplay == "LF", "Save converted line endings");
+    bom.RestoreOpenedCommand.Execute(null);
+    Assert(bom.IsDirty && bom.LineEndingDisplay == "CRLF" && bom.Content == "原文\n", "Restore opened line endings");
     var propPath = Path.Combine(inpDir, "sub_renamed", "build.prop");
     var bakPath = propPath + ".bak";
     var edVm = new TextEditorViewModel(propPath);
@@ -244,6 +266,17 @@ using (var zip = new System.IO.Compression.ZipArchive(fs, System.IO.Compression.
 }
 var arcDoc = ArchivePreviewService.Instance.LoadArchive(fakeApkPath);
 Assert(arcDoc.Format == ArchiveFormatKind.Zip && arcDoc.FileCount == 2, "Archive load (arbitrary suffix) failed");
+if (OperatingSystem.IsLinux())
+{
+    var originalMode = File.GetUnixFileMode(fakeApkPath);
+    File.SetUnixFileMode(fakeApkPath, UnixFileMode.UserRead | UnixFileMode.GroupRead | UnixFileMode.OtherRead);
+    bool writable;
+    try { using var probe = File.Open(fakeApkPath, FileMode.Open, FileAccess.Write, FileShare.ReadWrite); writable = true; }
+    catch (UnauthorizedAccessException) { writable = false; }
+    Assert(arcDoc.IsWritable == writable && new TextEditorViewModel(arcDoc, "assets/config.json").IsReadOnly == !writable,
+        "Archive editor must match effective write permissions");
+    File.SetUnixFileMode(fakeApkPath, originalMode);
+}
 var rootKids = ArchivePreviewService.Instance.GetChildren(arcDoc, "");
 Assert(rootKids.Count == 2 && rootKids.All(k => k.IsDirectory), "Archive virtual folder synthesis failed");
 var arcHits = ArchivePreviewService.Instance.SearchEntries(arcDoc, "config.json");
@@ -348,13 +381,27 @@ try
     var testPlugin = ps.ListPlugins().Single(p => p.Id == fixture.Name);
     Assert(await ps.ExecutePluginAsync(testPlugin, "DNA_unit_alpha", path1!, new() { ["ARG"] = "a b" }) == 17, "Python exit code lost");
     Assert(TerminalLogService.Instance.GetFullLogText().Contains("plugin-probe:DNA_unit_alpha:a b"), "Plugin environment/output lost");
-    var extra = Path.Combine(fixture.FullName, "资源.dat");
-    File.WriteAllText(extra, "new resource");
-    File.WriteAllText(Path.Combine(fixture.FullName, "run.py"), "raise RuntimeError('incomplete update')");
-    using (File.Open(extra, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
-        Assert(!ps.InstallPluginFromFolder(fixture.FullName).Success, "Locked plugin update should report failure");
-    Assert(File.ReadAllText(Path.Combine(testPlugin.FolderPath, "run.py")) == script, "Failed upgrade replaced installed plugin");
-    File.WriteAllText(Path.Combine(fixture.FullName, "run.py"), script);
+    if (OperatingSystem.IsWindows())
+    {
+        var extra = Path.Combine(fixture.FullName, "资源.dat");
+        File.WriteAllText(extra, "new resource");
+        File.WriteAllText(Path.Combine(fixture.FullName, "run.py"), "raise RuntimeError('incomplete update')");
+        using (File.Open(extra, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+            Assert(!ps.InstallPluginFromFolder(fixture.FullName).Success, "Locked plugin update should report failure");
+        Assert(File.ReadAllText(Path.Combine(testPlugin.FolderPath, "run.py")) == script, "Failed upgrade replaced installed plugin");
+        File.WriteAllText(Path.Combine(fixture.FullName, "run.py"), script);
+    }
+    else
+    {
+        var entryScript = Path.Combine(fixture.FullName, "run.py");
+        var link = Path.Combine(fixture.FullName, "linked-resource");
+        File.WriteAllText(entryScript, "raise RuntimeError('incomplete update')");
+        File.CreateSymbolicLink(link, "run.py");
+        Assert(!ps.InstallPluginFromFolder(fixture.FullName).Success, "A linked plugin resource should fail to import");
+        Assert(File.ReadAllText(Path.Combine(testPlugin.FolderPath, "run.py")) == script, "Failed update replaced the installed plugin");
+        File.Delete(link);
+        File.WriteAllText(entryScript, script);
+    }
     var terminal = TerminalLogService.Instance;
     var prior = terminal.BeginTask();
     var next = terminal.BeginTask();
@@ -477,5 +524,10 @@ Console.WriteLine("  [OK] SettingsViewModel verified");
 // Cleanup (wait briefly for async WorkspaceViewModel scan process to exit so it won't recreate DNA_unit_alpha)
 await Task.Delay(350);
 ProjectService.Instance.DeleteProjects(new[] { "DNA_unit_alpha" });
-scratchHome.Delete(true);
 Console.WriteLine("ALL C# SERVICE & VIEWMODEL TESTS PASSED 100%!");
+
+sealed class TestHome : IDisposable
+{
+    public DirectoryInfo Directory { get; } = System.IO.Directory.CreateTempSubdirectory("dna-service-home-");
+    public void Dispose() => Directory.Delete(recursive: true);
+}
