@@ -5,6 +5,7 @@ Reverse-engineered from DNA-Android (fspatch module) via IDA Pro.
 """
 import os
 from typing import Dict, List, Tuple
+from rom_links import mark_system, read_link
 
 ESCAPE_SYMBOLS = r"\^$.|?*+(){}[]"
 
@@ -56,6 +57,17 @@ def fspatch(dirpath: str, fsconfig_path: str) -> int:
     parent_dir = os.path.dirname(dirpath)
 
     for entry in allfiles:
+        full_path = os.path.join(parent_dir, entry)
+        target = read_link(full_path) if entry != "/" and os.path.lexists(full_path) else None
+        if target is not None:
+            values = origfs.get(entry, ["0", "0", "0777"])
+            extra = values[3].split(" ", 1)[0] if len(values) > 3 else ""
+            capabilities = extra + " " if extra.startswith("capabilities=") else ""
+            newfs[entry] = [*values[:3], capabilities + target]
+            if os.name == "nt" and not os.path.islink(full_path):
+                # Git checkout and file copies may omit the Cygwin SYSTEM attribute.
+                mark_system(full_path)
+            continue
         if entry in origfs:
             newfs[entry] = origfs[entry]
         elif (entry + "/") in origfs:
@@ -63,12 +75,8 @@ def fspatch(dirpath: str, fsconfig_path: str) -> int:
         elif entry == "/":
             newfs[entry] = ["0", "0", "0755"]
         else:
-            full_path = os.path.join(parent_dir, entry)
             if os.path.isdir(full_path) or entry.endswith("/lost+found"):
                 newfs[entry] = ["0", "0", "0755"]
-            elif os.path.islink(full_path):
-                target = os.readlink(full_path)
-                newfs[entry] = ["0", "0", "0777", target]
             elif entry.find("bin") != -1 or entry.find("xbin") != -1:
                 newfs[entry] = ["0", "2000", "0755"]
             else:
@@ -144,10 +152,16 @@ def filepatch(dirpath: str, contexts_path: str, for_f2fs: bool = False) -> int:
     new_contexts: Dict[str, str] = {}
     for raw_path in scanfiledir(dirpath):
         escaped = _escape_context_path(raw_path)
-        selinux = origctx.get(escaped) or origctx.get(raw_path)
+        # Windows ports of libselinux accept ASCII PCRE patterns only. Match
+        # the original UTF-8 pathname bytes without changing directory names.
+        pattern = escaped
+        if os.name == 'nt':
+            pattern = ''.join(chr(byte) if 33 <= byte <= 126 else f'\\x{byte:02x}'
+                              for byte in escaped.encode('utf-8'))
+        selinux = origctx.get(pattern) or origctx.get(escaped) or origctx.get(raw_path)
         if not selinux:
             selinux = root_ctx if raw_path in ("/", f"/{name}", f"/{name}/", f"/{name}/lost+found") else default_ctx
-        new_contexts[escaped] = selinux
+        new_contexts[pattern] = selinux
 
     if for_f2fs:
         # sload.f2fs looks up wildcard /<name>(/.*)? for root & mountpoint fallback

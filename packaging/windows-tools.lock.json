@@ -1,0 +1,138 @@
+[
+  {
+    "name": "zstd.exe",
+    "url": "https://raw.githubusercontent.com/ColdWindScholar/MIO-KITCHEN-SOURCE/b77b7ff17cfbbc8707445c9e6cea407cfc7f2564/bin/Windows/AMD64/zstd.exe",
+    "sha256": "31a011833a9524ca7a199b0e3779f865651d5660154367bf06ef4a6f2248d8b8"
+  },
+  {
+    "name": "brotli.exe",
+    "url": "https://raw.githubusercontent.com/ColdWindScholar/MIO-KITCHEN-SOURCE/b77b7ff17cfbbc8707445c9e6cea407cfc7f2564/bin/Windows/AMD64/brotli.exe",
+    "sha256": "f6f3be3b92172d8075810b2f8b5ab0ab00d2001a7d5eab36044ac79b32491c83"
+  },
+  {
+    "name": "busybox.exe",
+    "url": "https://raw.githubusercontent.com/ColdWindScholar/MIO-KITCHEN-SOURCE/b77b7ff17cfbbc8707445c9e6cea407cfc7f2564/bin/Windows/AMD64/busybox.exe",
+    "sha256": "1f0d55121c519d3f7fb3d1aad20c06a52035e40945829752774911d9a2e25f7b"
+  },
+  {
+    "name": "cpio.exe",
+    "url": "https://raw.githubusercontent.com/ColdWindScholar/MIO-KITCHEN-SOURCE/b77b7ff17cfbbc8707445c9e6cea407cfc7f2564/bin/Windows/AMD64/cpio.exe",
+    "sha256": "4949e6d754084366b9a82f4f4fe71c17608d766f54bcdb58e70dc543f639e290"
+  },
+  {
+    "name": "e2fsdroid.exe",
+    "url": "https://raw.githubusercontent.com/ColdWindScholar/MIO-KITCHEN-SOURCE/b77b7ff17cfbbc8707445c9e6cea407cfc7f2564/bin/Windows/AMD64/e2fsdroid.exe",
+    "sha256": "52beb66f375f1825c840d300313ea5de2ed6c38a525de05d0166e1e74988e58b"
+  },
+  {
+    "name": "extract.erofs.exe",
+    "url": "https://raw.githubusercontent.com/ColdWindScholar/MIO-KITCHEN-SOURCE/b77b7ff17cfbbc8707445c9e6cea407cfc7f2564/bin/Windows/AMD64/extract.erofs.exe",
+    "sha256": "82386efd97b7f65ffed64233174e1dabf7283f417285a70317e30338bc992502"
+  },
+  {
+    "name": "img2simg.exe",
+    "url": "https://raw.githubusercontent.com/ColdWindScholar/MIO-KITCHEN-SOURCE/b77b7ff17cfbbc8707445c9e6cea407cfc7f2564/bin/Windows/AMD64/img2simg.exe",
+    "sha256": "bdbf987d7f6d70edd03cd5daf8aaf22978f7607f230b2990979bf74b38ea956d"
+  },
+  {
+    "name": "lpmake.exe",
+    "url": "https://raw.githubusercontent.com/ColdWindScholar/MIO-KITCHEN-SOURCE/b77b7ff17cfbbc8707445c9e6cea407cfc7f2564/bin/Windows/AMD64/lpmake.exe",
+    "sha256": "1b9974cb305f27a44ea688c8306395a36c088d8bc26738f4db242ca16c9fe26e"
+  },
+  {
+    "name": "magiskboot.exe",
+    "url": "https://raw.githubusercontent.com/ColdWindScholar/MIO-KITCHEN-SOURCE/b77b7ff17cfbbc8707445c9e6cea407cfc7f2564/bin/Windows/AMD64/magiskboot.exe",
+    "sha256": "d597dce02943df7631cb714d5faae2380d938715722a3d9f183f531d16dbdbec"
+  },
+  {
+    "name": "make_ext4fs.exe",
+    "url": "https://raw.githubusercontent.com/ColdWindScholar/MIO-KITCHEN-SOURCE/b77b7ff17cfbbc8707445c9e6cea407cfc7f2564/bin/Windows/AMD64/make_ext4fs.exe",
+    "sha256": "79a85c1fe5b9f0d7621dc0284d8fc203a1da6d06e2ceac6b55564e1f8c23ea60"
+  },
+  {
+    "name": "mke2fs.exe",
+    "url": "https://raw.githubusercontent.com/ColdWindScholar/MIO-KITCHEN-SOURCE/b77b7ff17cfbbc8707445c9e6cea407cfc7f2564/bin/Windows/AMD64/mke2fs.exe",
+    "sha256": "677532aaa20664bba145db0d906238507d1c4c0429cefffe019b333d6a4fca34"
+  },
+  {
+    "name": "mkfs.erofs.exe",
+    "url": "https://raw.githubusercontent.com/ColdWindScholar/MIO-KITCHEN-SOURCE/b77b7ff17cfbbc8707445c9e6cea407cfc7f2564/bin/Windows/AMD64/mkfs.erofs.exe",
+    "sha256": "3ae22df2c3ea1808c19cb097e81076ff5f7fbb74843a3b39ccc7e96a8f5424bf"
+  },
+  {
+    "name": "mkfs.f2fs.exe",
+    "url": "https://raw.githubusercontent.com/ColdWindScholar/MIO-KITCHEN-SOURCE/b77b7ff17cfbbc8707445c9e6cea407cfc7f2564/bin/Windows/AMD64/mkfs.f2fs.exe",
+    "sha256": "9a54ca450d3cd0b292b4a8b2dbfcc202bdf471aede98c25aa09728d6b8b1931d"
+  },
+  {
+    "name": "sload.f2fs.exe",
+    "url": "https://raw.githubusercontent.com/ColdWindScholar/MIO-KITCHEN-SOURCE/b77b7ff17cfbbc8707445c9e6cea407cfc7f2564/bin/Windows/AMD64/sload.f2fs.exe",
+    "sha256": "3e3ef4b882befb42a1b351083e0e40fe4f90579b468421344fe257b94ef29fcd"
+  },
+  {
+    "name": "cygwin1.dll",
+    "url": "https://raw.githubusercontent.com/ColdWindScholar/MIO-KITCHEN-SOURCE/b77b7ff17cfbbc8707445c9e6cea407cfc7f2564/bin/Windows/AMD64/cygwin1.dll",
+    "sha256": "ab77212a71c2e2e8b870452d2c32bc72a6708d6e963dd3ebe2ac1a946cffc242"
+  },
+  {
+    "name": "simg2img.exe",
+    "url": "https://github.com/meator/android-tools-static/releases/download/36.0.1/android-tools-static-36.0.1-windows-nativelayout-x86_64.zip",
+    "sha256": "3545b197e47d053c39223d425f2767dac586afa263def6805a0685272d3bb608",
+    "member": "android-tools-static-36.0.1-windows-nativelayout-x86_64/simg2img.exe",
+    "archiveSha256": "f73b3f45832bbfd6f231567ec63a96c50694343df06323676726ac0c1c05332f"
+  },
+  {
+    "name": "resize2fs.exe",
+    "url": "https://mirrors.dotsrc.org/cygwin/x86_64/release/e2fsprogs/e2fsprogs-1.44.5-1.tar.xz",
+    "sha256": "1f4a0b059e8fab833dc618f5f32418c65c5f374bd6d3b1b71d2241555c2d6cab",
+    "member": "usr/sbin/resize2fs.exe",
+    "archiveSha256": "0af9c38ddf8fe39d6af16fe9c3bad6a10f02b96b62e3b097d447e7ced7526f44"
+  },
+  {
+    "name": "cygcom_err-2.dll",
+    "url": "https://mirrors.dotsrc.org/cygwin/x86_64/release/e2fsprogs/libcom_err2/libcom_err2-1.44.5-1.tar.xz",
+    "sha256": "00ae02a58608150cd8769e63516107e48536405b39034c906740bdc2594fced5",
+    "member": "usr/bin/cygcom_err-2.dll",
+    "archiveSha256": "ce3d6826165e61142ba2ca45318e94bfb345a814983a614f7b0b452affe80817"
+  },
+  {
+    "name": "cyge2p-2.dll",
+    "url": "https://mirrors.dotsrc.org/cygwin/x86_64/release/e2fsprogs/libe2p2/libe2p2-1.44.5-1.tar.xz",
+    "sha256": "78ac95572cfc877698bb0b5387b01923bf6e5681b3c6bd8335bec1e54a595389",
+    "member": "usr/bin/cyge2p-2.dll",
+    "archiveSha256": "8919f779cf2600fd2b490e1460f8d3f7e84da5c1d47c850d4ea183603038e5ab"
+  },
+  {
+    "name": "cygext2fs-2.dll",
+    "url": "https://mirrors.dotsrc.org/cygwin/x86_64/release/e2fsprogs/libext2fs2/libext2fs2-1.44.5-1.tar.xz",
+    "sha256": "b958e08a0c03bb5c48905f2360e97bac82379ea038efc946490bc9d91bb34778",
+    "member": "usr/bin/cygext2fs-2.dll",
+    "archiveSha256": "2ba5f23be47a9b79ac36140035487fb8e4866f379f4a291e49b240655e811a53"
+  },
+  {
+    "name": "cyggcc_s-seh-1.dll",
+    "url": "https://mirrors.dotsrc.org/cygwin/x86_64/release/gcc/libgcc1/libgcc1-11.5.0-1.tar.zst",
+    "sha256": "c24586dfad59d65fddcb80d5017dea4f6a5cd2aa031f15504d0776306fdf3923",
+    "member": "usr/bin/cyggcc_s-seh-1.dll",
+    "archiveSha256": "fb157ca7b12d8a284d96b2ee87fb61c3efee8012a131cfca3c26288fed62b716"
+  },
+  {
+    "name": "cygintl-8.dll",
+    "url": "https://mirrors.dotsrc.org/cygwin/x86_64/release/gettext/libintl8/libintl8-0.22.5-1.tar.xz",
+    "sha256": "6204e4ceed8b111d56b212a2fc0ec4cd9d570b67f5cae5d3773d74e4e2b2f7d1",
+    "member": "usr/bin/cygintl-8.dll",
+    "archiveSha256": "aa981c2583e187c5c07c75132d714fe3b8a4a81f585e9b5de64f0bf8c8dd211f"
+  },
+  {
+    "name": "cygiconv-2.dll",
+    "url": "https://mirrors.dotsrc.org/cygwin/x86_64/release/libiconv/libiconv2/libiconv2-1.17-1.tar.xz",
+    "sha256": "c470b33c03110d19e0ee26144a71266297b70b26a4d83154d89bebddbb3eed05",
+    "member": "usr/bin/cygiconv-2.dll",
+    "archiveSha256": "695679eac95451bdbffb01309aba58104f10734e5998e8a4619e457505d58c00"
+  },
+  {
+    "name": "f2fs_extract.exe",
+    "local": "windows-f2fs/f2fs_extract.exe",
+    "sha256": "a29bb7099a3937a8ce7e1982d0ec8920d14dee3cb652583c16a98414b9b4bf73"
+  }
+]

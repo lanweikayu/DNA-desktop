@@ -8,6 +8,8 @@ static void Assert(bool cond, string msg)
 }
 
 Console.WriteLine("=== C# Service & ViewModel Verification ===");
+var scratchHome = Directory.CreateTempSubdirectory("dna-service-test-");
+Environment.SetEnvironmentVariable("DNA_HOME", scratchHome.FullName);
 
 // 1. ProjectService: DNA_ prefix, automatic input/decomp/out dirs, duplicate rejection
 ProjectService.Instance.DeleteProjects(new[] { "DNA_unit_alpha" });
@@ -49,6 +51,7 @@ File.WriteAllText(Path.Combine(inpDir, "b.txt"), "2");
 File.WriteAllText(Path.Combine(inpDir, "c.txt"), "3");
 
 fmVm.NavigateTo(inpDir);
+Assert(fmVm.RelativeBreadcrumb == "/DNA/DNA_unit_alpha/input", "Project breadcrumb must use archive-style separators");
 Assert(fmVm.Entries.Count == 3, "Expected 3 entries");
 fmVm.SelectAllCommand.Execute(null);
 Assert(fmVm.SelectedCount == 3 && fmVm.IsAllSelected, "SelectAll failed");
@@ -115,6 +118,38 @@ var fmSvc = FileManagerService.Instance;
 Assert(!fmSvc.IsInsideRoot("/etc"), "Must reject paths outside ~/DNA");
 fmSvc.CreateSymlink(inpDir, "a_link", "a.txt");
 Assert(fmSvc.ListEntries(inpDir).Any(e => e.Name == "a_link" && e.IsSymlink && e.SymlinkTarget == "a.txt"), "Symlink failed");
+if (OperatingSystem.IsWindows())
+{
+    var link = Path.Combine(inpDir, "a_link");
+    fmSvc.CopySingleEntry(link, outDir);
+    var copied = fmSvc.ListEntries(outDir).Single(e => e.Name == "a_link");
+    Assert(copied.IsSymlink && copied.SymlinkTarget == "a.txt", "Copied ROM link lost its target");
+    fmSvc.RenameEntry(copied.FullPath, "other_link");
+    fmSvc.MoveSingleEntry(Path.Combine(outDir, "other_link"), inpDir);
+    Assert(fmSvc.ResolveFileForOpen(fmSvc.ListEntries(inpDir).Single(e => e.Name == "other_link")) ==
+        Path.Combine(inpDir, "a.txt"), "Moved ROM link must still open its relative target");
+    var external = scratchHome.CreateSubdirectory("external");
+    File.WriteAllText(Path.Combine(external.FullName, "sentinel.txt"), "untouched");
+    var junction = Path.Combine(inpDir, "junction");
+    var python = new ProcessStartInfo(Environment.GetEnvironmentVariable("DNA_PYTHON") ?? "python.exe")
+    {
+        UseShellExecute = false, CreateNoWindow = true
+    };
+    foreach (var arg in new[] { "-c", "import _winapi,sys; _winapi.CreateJunction(*sys.argv[1:])", external.FullName, junction })
+        python.ArgumentList.Add(arg);
+    using var create = Process.Start(python)!;
+    create.WaitForExit();
+    Assert(create.ExitCode == 0, "Cannot create test junction");
+    Assert(!fmSvc.IsInsideRoot(Path.Combine(junction, "sentinel.txt")) &&
+        fmSvc.SearchEntries(inpDir, "sentinel.txt", recursive: true).Results.Count == 0, "Junction search crossed the sandbox");
+    fmSvc.CopySingleEntry(junction, outDir);
+    var copy = Path.Combine(outDir, "junction");
+    Assert(new DirectoryInfo(copy).LinkTarget == new DirectoryInfo(junction).LinkTarget, "Junction copy changed its target");
+    var renamed = fmSvc.RenameEntry(copy, "junction-copy");
+    fmSvc.MoveSingleEntry(renamed, inpDir);
+    fmSvc.DeleteEntries([junction, Path.Combine(inpDir, "junction-copy")]);
+    Assert(File.ReadAllText(Path.Combine(external.FullName, "sentinel.txt")) == "untouched", "Deleting a junction traversed its target");
+}
 
 // Rename file & folder check
 fmSvc.RenameEntry(Path.Combine(inpDir, "a.txt"), "renamed_a.prop");
@@ -198,6 +233,22 @@ Assert(System.Text.Encoding.UTF8.GetString(updatedBytes).Contains("\"mode\":\"pr
 // Extract archive entries cleanly into out/
 int extCnt = ArchivePreviewService.Instance.ExtractEntries(arcDoc, new[] { "META-INF" }, outDir);
 Assert(extCnt == 1 && File.Exists(Path.Combine(outDir, "META-INF", "MANIFEST.MF")), "Archive extract failed");
+var tarPath = Path.Combine(inpDir, "测试 archive.data");
+using (var tarStream = File.Create(tarPath))
+using (var gzip = new System.IO.Compression.GZipStream(tarStream, System.IO.Compression.CompressionLevel.Fastest))
+using (var tar = new System.Formats.Tar.TarWriter(gzip))
+{
+    var item = new System.Formats.Tar.PaxTarEntry(System.Formats.Tar.TarEntryType.RegularFile, "./目录/build.prop")
+    {
+        DataStream = new MemoryStream("test"u8.ToArray())
+    };
+    tar.WriteEntry(item);
+}
+var tarDoc = ArchivePreviewService.Instance.LoadArchive(tarPath);
+Assert(tarDoc.Format == ArchiveFormatKind.Tar && tarDoc.FileCount == 1, "TAR metadata failed");
+Assert(ArchivePreviewService.Instance.ReadEntryBytes(tarDoc, "目录/build.prop").SequenceEqual("test"u8.ToArray()), "TAR preview failed");
+Assert(ArchivePreviewService.Instance.ExtractEntries(tarDoc, ["目录"], outDir) == 1 &&
+    File.ReadAllText(Path.Combine(outDir, "目录", "build.prop")) == "test", "TAR selection extraction failed");
 Console.WriteLine("  [OK] FileManager multi-select, symlink, sandbox, rename, recursive search, TextEditor, and ArchivePreview verified");
 
 // 3. TerminalLogService high-throughput burst test + semantic green/red classification
@@ -334,4 +385,5 @@ Console.WriteLine("  [OK] SettingsViewModel verified");
 // Cleanup (wait briefly for async WorkspaceViewModel scan process to exit so it won't recreate DNA_unit_alpha)
 await Task.Delay(350);
 ProjectService.Instance.DeleteProjects(new[] { "DNA_unit_alpha" });
+scratchHome.Delete(true);
 Console.WriteLine("ALL C# SERVICE & VIEWMODEL TESTS PASSED 100%!");

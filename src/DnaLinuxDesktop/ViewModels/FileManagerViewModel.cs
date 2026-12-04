@@ -78,8 +78,8 @@ public partial class FileManagerViewModel : ObservableObject
     [ObservableProperty] private string _conflictMessage = string.Empty;
     [ObservableProperty] private bool _conflictApplyToAll;
 
-    public bool CanGoUp => !Path.GetFullPath(CurrentPath).TrimEnd('/')
-        .Equals(FileManagerService.Instance.RootDir.TrimEnd('/'), StringComparison.Ordinal);
+    public bool CanGoUp => !Path.TrimEndingDirectorySeparator(Path.GetFullPath(CurrentPath))
+        .Equals(FileManagerService.Instance.RootDir, AppPaths.PathComparison);
 
     public bool CanOpenSelectedAsFile => GetPrimaryEntry() is { IsDirectory: false };
     public bool CanOpenSelectedDirectory => GetPrimaryEntry() is { IsDirectory: true };
@@ -93,13 +93,8 @@ public partial class FileManagerViewModel : ObservableObject
     {
         get
         {
-            var root = FileManagerService.Instance.RootDir.TrimEnd('/');
-            var cur = Path.GetFullPath(CurrentPath).TrimEnd('/');
-            if (cur.Equals(root, StringComparison.Ordinal))
-                return "/DNA";
-            if (cur.StartsWith(root + "/", StringComparison.Ordinal))
-                return "/DNA/" + cur[(root.Length + 1)..];
-            return "/DNA";
+            var relative = Path.GetRelativePath(FileManagerService.Instance.RootDir, CurrentPath);
+            return relative == "." ? "/DNA" : "/DNA/" + relative.Replace(Path.DirectorySeparatorChar, '/');
         }
     }
 
@@ -318,10 +313,10 @@ public partial class FileManagerViewModel : ObservableObject
         switch (extension.ToLowerInvariant())
         {
             case "": case ".json": case ".prop": case ".txt": case ".xml": case ".cil":
-                OpenFileAsTextRequested?.Invoke(entry.FullPath);
+                OpenFile(entry, OpenFileAsTextRequested);
                 break;
             case ".zip": case ".apk": case ".jar":
-                OpenFileAsArchiveRequested?.Invoke(entry.FullPath);
+                OpenFile(entry, OpenFileAsArchiveRequested);
                 break;
         }
     }
@@ -373,7 +368,7 @@ public partial class FileManagerViewModel : ObservableObject
             StatusMessage = "不能以文本方式打开文件夹";
             return;
         }
-        OpenFileAsTextRequested?.Invoke(target.FullPath);
+        OpenFile(target, OpenFileAsTextRequested);
     }
 
     [RelayCommand]
@@ -391,7 +386,13 @@ public partial class FileManagerViewModel : ObservableObject
             StatusMessage = "不能以压缩包方式打开文件夹";
             return;
         }
-        OpenFileAsArchiveRequested?.Invoke(target.FullPath);
+        OpenFile(target, OpenFileAsArchiveRequested);
+    }
+
+    private void OpenFile(FileEntry entry, Action<string>? open)
+    {
+        try { open?.Invoke(FileManagerService.Instance.ResolveFileForOpen(entry)); }
+        catch (Exception ex) { StatusMessage = ex.Message; }
     }
 
     public void NotifyExternalModification()

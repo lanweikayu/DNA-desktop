@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-DNA-desktop-linux MCP Server (Model Context Protocol over stdio, JSON-RPC 2.0).
+DNA-desktop MCP Server (Model Context Protocol over stdio, JSON-RPC 2.0).
 Zero external dependencies — runs with system Python 3 standard library only.
 
 Features:
@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import fnmatch
 import json
+import ntpath
 import os
 import re
 import shutil
@@ -31,7 +32,12 @@ SERVER_VERSION = "1.0.0"
 SUPPORTED_PROTOCOLS = ("2025-03-26", "2024-11-05", "2024-10-07")
 
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
-HOME_DIR = os.path.expanduser("~")
+APP_DIR = os.path.dirname(SCRIPT_DIR)
+sys.path.insert(0, os.path.join(APP_DIR, "engine"))
+from rom_links import copy_host_link, create_link, read_link
+
+_home = os.environ.get("DNA_HOME", "")
+HOME_DIR = os.path.abspath(_home) if os.path.isabs(_home) else os.path.expanduser("~")
 DNA_ROOT = os.path.abspath(os.path.join(HOME_DIR, "DNA"))
 CONFIG_DIR = os.path.abspath(os.path.join(HOME_DIR, ".DNA"))
 SETTINGS_FILE = os.path.join(CONFIG_DIR, "settings.json")
@@ -132,6 +138,27 @@ def _raise_val(msg: str) -> Any:
 # Environment, Settings & Sandbox Helpers
 # =============================================================================
 
+def _within(root: str, path: str) -> bool:
+    try:
+        return os.path.normcase(os.path.commonpath([root, path])) == os.path.normcase(root)
+    except ValueError:  # Different drive or share.
+        return False
+
+
+def _is_junction(path: str) -> bool:
+    return os.name == "nt" and os.path.isjunction(path)
+
+
+def _link(path: str) -> bool:
+    return os.path.lexists(path) and (_is_junction(path) or read_link(path) is not None)
+
+
+def _invalid_relative(path: str) -> bool:
+    parts = path.replace("\\", "/").split("/")
+    return (bool(ntpath.splitdrive(path)[0]) or path.startswith(("/", "\\"))
+            or ".." in parts or (os.name == "nt" and any(os.path.isreserved(p) for p in parts if p not in ("", "."))))
+
+
 def _refresh_project_root() -> None:
     """Pin the GUI-selected workspace for one synchronous MCP request."""
     global DNA_ROOT
@@ -146,7 +173,7 @@ def _refresh_project_root() -> None:
     except FileNotFoundError:
         pass
     root = os.path.abspath(os.path.join(base, "DNA"))
-    if os.path.islink(root) or os.path.commonpath([os.path.realpath(root), CONFIG_DIR]) == CONFIG_DIR:
+    if _link(root) or _within(os.path.realpath(CONFIG_DIR), os.path.realpath(root)):
         raise ValueError("Unsafe configured project directory")
     DNA_ROOT = root
 
@@ -160,7 +187,6 @@ def _ensure_dirs() -> None:
 def resolve_engine() -> str:
     candidates = [
         os.environ.get("DNA_ENGINE", ""),
-        "/usr/local/DNA/engine/dna_cli.py",
         os.path.abspath(os.path.join(SCRIPT_DIR, "..", "engine", "dna_cli.py")),
     ]
     for c in candidates:
@@ -172,13 +198,13 @@ def resolve_engine() -> str:
 def resolve_tools_dir() -> str:
     candidates = [
         os.environ.get("DNA_TOOLS_DIR", ""),
-        "/usr/local/DNA/tools",
+        os.path.join(APP_DIR, "tools-windows") if os.name == "nt" else "",
         os.path.abspath(os.path.join(SCRIPT_DIR, "..", "tools")),
     ]
     for c in candidates:
-        if c and os.path.isdir(c):
+        if c and os.path.isdir(c) and (os.name != "nt" or os.path.isfile(os.path.join(c, "lpmake.exe"))):
             return c
-    return "/usr/local/DNA/tools"
+    return os.path.join(APP_DIR, "tools-windows" if os.name == "nt" else "tools")
 
 
 def load_settings() -> Dict[str, Any]:
@@ -211,13 +237,13 @@ def _is_inside_dna(target_path: str, follow_final_symlink: bool = True) -> bool:
     root_real = os.path.realpath(DNA_ROOT)
     abs_target = os.path.abspath(target_path)
     try:
-        if os.path.commonpath([root_abs, abs_target]) != root_abs:
+        if not _within(root_abs, abs_target):
             return False
         if follow_final_symlink:
             real_target = os.path.realpath(abs_target)
-            return os.path.commonpath([root_real, real_target]) == root_real
+            return _within(root_real, real_target)
         parent_real = os.path.realpath(os.path.dirname(abs_target))
-        return os.path.commonpath([root_real, parent_real]) == root_real
+        return _within(root_real, parent_real)
     except ValueError:
         return False
 
@@ -229,11 +255,28 @@ def resolve_dna_path(path_arg: str, follow_final_symlink: bool = True) -> str:
         return DNA_ROOT
     if raw.startswith("~/"):
         raw = os.path.expanduser(raw)
+    if os.name == "nt":
+        drive, tail = ntpath.splitdrive(raw)
+        if ((drive and not os.path.isabs(raw)) or drive.startswith(("\\\\.\\", "\\\\?\\")) or
+                any(os.path.isreserved(p) for p in tail.replace("\\", "/").split("/") if p not in ("", ".", ".."))):
+            raise ValueError(f"Invalid Windows path: {raw}")
     if not os.path.isabs(raw):
         raw = os.path.join(DNA_ROOT, raw)
     abs_p = os.path.abspath(raw)
     if not _is_inside_dna(abs_p, follow_final_symlink=follow_final_symlink):
         raise PermissionError(f"Path escapes ~/DNA sandbox: {path_arg}")
+    if os.name == "nt" and follow_final_symlink and os.path.lexists(abs_p) and not _is_junction(abs_p):
+        visited = set()
+        while os.path.lexists(abs_p) and not os.path.islink(abs_p):
+            target = read_link(abs_p)
+            if target is None:
+                break
+            if abs_p in visited:
+                raise ValueError("Circular Android link")
+            visited.add(abs_p)
+            abs_p = os.path.abspath(os.path.join(os.path.dirname(abs_p), target))
+            if not _is_inside_dna(abs_p):
+                raise PermissionError(f"Link target escapes ~/DNA sandbox: {path_arg}")
     return abs_p
 
 
@@ -246,7 +289,7 @@ def resolve_project(project: str) -> Tuple[str, str]:
     if os.path.isabs(raw) or raw.startswith("~/"):
         p = resolve_dna_path(raw)
         name = os.path.basename(p)
-        if os.path.dirname(p) != DNA_ROOT or not name.startswith("DNA_"):
+        if os.path.normcase(os.path.dirname(p)) != os.path.normcase(DNA_ROOT) or not name.startswith("DNA_"):
             raise ValueError(f"Project must be a direct DNA_* folder inside ~/DNA: {project}")
     else:
         name = raw if raw.startswith("DNA_") else f"DNA_{raw}"
@@ -263,12 +306,15 @@ def run_dna_cli(args: List[str], timeout_sec: int = 1800) -> Tuple[int, str, str
     tools_dir = resolve_tools_dir()
     env = os.environ.copy()
     env["DNA_TOOLS_DIR"] = tools_dir
-    env["PATH"] = f"{tools_dir}:{env.get('PATH', '')}"
+    env["PATH"] = tools_dir + os.pathsep + env.get('PATH', '')
+    env["PYTHONUTF8"] = "1"
+    env["PYTHONIOENCODING"] = "utf-8"
     env["PYTHONUNBUFFERED"] = "1"
-    cmd = ["python3", "-u", engine] + args
+    cmd = [sys.executable, "-u", engine] + args
     proc = subprocess.run(
         cmd,
         env=env,
+        stdin=subprocess.DEVNULL,
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
         text=True,
@@ -298,10 +344,16 @@ def _format_cli_result(rc: int, stdout: str, stderr: str, cmd_str: str) -> Dict[
 def _safe_rmtree(path: str) -> None:
     if not os.path.lexists(path):
         return
+    if _is_junction(path):
+        os.rmdir(path)
+        return
     if os.path.islink(path) or not os.path.isdir(path):
+        if os.name == "nt" and not os.path.islink(path):
+            os.chmod(path, stat.S_IWRITE)
         os.unlink(path)
         return
     for root, dirs, files in os.walk(path):
+        dirs[:] = [d for d in dirs if not _link(os.path.join(root, d))]
         try:
             os.chmod(root, 0o755)
         except OSError:
@@ -315,7 +367,7 @@ def _safe_rmtree(path: str) -> None:
                     pass
         for fn in files:
             fp = os.path.join(root, fn)
-            if not os.path.islink(fp):
+            if not _link(fp):
                 try:
                     os.chmod(fp, 0o644)
                 except OSError:
@@ -324,7 +376,7 @@ def _safe_rmtree(path: str) -> None:
 
 
 def _atomic_write_text(fp: str, content: str, create_backup: bool) -> Optional[str]:
-    if os.path.islink(fp):
+    if _link(fp):
         raise PermissionError(f"Refusing to overwrite symlink directly: {fp}")
     if os.path.isdir(fp):
         raise IsADirectoryError(f"Target path is a directory: {fp}")
@@ -332,6 +384,8 @@ def _atomic_write_text(fp: str, content: str, create_backup: bool) -> Optional[s
     backup_path = None
     if create_backup and os.path.isfile(fp):
         backup_path = fp + ".bak"
+        if _link(backup_path):
+            raise PermissionError(f"Refusing to overwrite a linked backup: {backup_path}")
         shutil.copy2(fp, backup_path)
     tmp = f"{fp}.{os.getpid()}.dna_mcp.tmp"
     try:
@@ -378,7 +432,7 @@ def tool_list_projects(_args: Dict[str, Any]) -> Any:
         if not name.startswith("DNA_"):
             continue
         full = os.path.join(DNA_ROOT, name)
-        if not os.path.isdir(full) or os.path.islink(full):
+        if not os.path.isdir(full) or _link(full):
             continue
 
         def _count(sub: str, skip_config: bool = False) -> int:
@@ -769,13 +823,13 @@ def tool_file_list(args: Dict[str, Any]) -> Any:
     truncated = False
     if recursive:
         for root, dirs, files in os.walk(target, followlinks=False):
-            dirs.sort()
-            files.sort()
-            for name in dirs + files:
+            entries = sorted(dirs) + sorted(files)
+            dirs[:] = [d for d in dirs if not _link(os.path.join(root, d))]
+            for name in entries:
                 if not _matches(name):
                     continue
                 fp = os.path.join(root, name)
-                is_link = os.path.islink(fp)
+                is_link = _link(fp)
                 is_dir = os.path.isdir(fp) and not is_link
                 size = 0
                 if not is_dir and not is_link:
@@ -789,7 +843,7 @@ def tool_file_list(args: Dict[str, Any]) -> Any:
                     "path": fp,
                     "kind": "symlink" if is_link else ("dir" if is_dir else "file"),
                     "size_bytes": size,
-                    "link_target": os.readlink(fp) if is_link else None,
+                    "link_target": (os.readlink(fp) if _is_junction(fp) else read_link(fp)) if is_link else None,
                 })
                 if len(results) >= limit:
                     truncated = True
@@ -801,7 +855,7 @@ def tool_file_list(args: Dict[str, Any]) -> Any:
             if not _matches(name):
                 continue
             fp = os.path.join(target, name)
-            is_link = os.path.islink(fp)
+            is_link = _link(fp)
             is_dir = os.path.isdir(fp) and not is_link
             size = 0
             if not is_dir and not is_link:
@@ -814,7 +868,7 @@ def tool_file_list(args: Dict[str, Any]) -> Any:
                 "path": fp,
                 "kind": "symlink" if is_link else ("dir" if is_dir else "file"),
                 "size_bytes": size,
-                "link_target": os.readlink(fp) if is_link else None,
+                "link_target": (os.readlink(fp) if _is_junction(fp) else read_link(fp)) if is_link else None,
             })
             if len(results) >= limit:
                 truncated = True
@@ -875,7 +929,7 @@ def tool_file_write_text(args: Dict[str, Any]) -> Any:
 
 def tool_file_edit_text(args: Dict[str, Any]) -> Any:
     fp = resolve_dna_path(str(args.get("path", "")), follow_final_symlink=False)
-    if os.path.islink(fp):
+    if _link(fp):
         raise PermissionError(f"Refusing to edit symlink directly: {fp}")
     if not os.path.isfile(fp):
         raise FileNotFoundError(f"File not found inside ~/DNA: {fp}")
@@ -916,6 +970,20 @@ def tool_file_edit_text(args: Dict[str, Any]) -> Any:
     }
 
 
+def _copy_entry(src: str, dst: str) -> None:
+    if os.name == "nt" and (_is_junction(src) or os.path.islink(src)):
+        copy_host_link(src, dst)
+    elif _link(src):
+        create_link(read_link(src), dst)
+    elif os.path.isdir(src):
+        os.mkdir(dst)
+        for item in os.listdir(src):
+            _copy_entry(os.path.join(src, item), os.path.join(dst, item))
+        shutil.copystat(src, dst)
+    else:
+        shutil.copy2(src, dst)
+
+
 def tool_file_manage(args: Dict[str, Any]) -> Any:
     action = str(args.get("action", "")).strip().lower()
     if action not in ("mkdir", "rename", "copy", "move", "symlink", "delete"):
@@ -947,7 +1015,7 @@ def tool_file_manage(args: Dict[str, Any]) -> Any:
         if os.path.lexists(src):
             raise FileExistsError(f"Link path already exists: {src}")
         os.makedirs(os.path.dirname(src), exist_ok=True)
-        os.symlink(link_target, src)
+        create_link(link_target, src)
         return {"created_symlink": True, "path": src, "target": link_target}
 
     if not os.path.lexists(src):
@@ -967,7 +1035,14 @@ def tool_file_manage(args: Dict[str, Any]) -> Any:
     if conflict not in ("error", "overwrite", "keep_both", "skip"):
         raise ValueError("on_conflict must be one of: error, overwrite, keep_both, skip")
 
-    if os.path.lexists(dst) and os.path.abspath(src) != os.path.abspath(dst):
+    same_path = os.path.normcase(src) == os.path.normcase(dst)
+    if same_path and action == "copy":
+        raise ValueError("Source and destination are the same")
+    if not same_path and _within(dst, src):
+        raise ValueError("Destination contains the source")
+    if not same_path and not _link(src) and os.path.isdir(src) and _within(os.path.realpath(src), os.path.realpath(dst)):
+        raise ValueError("Destination is inside the source directory")
+    if os.path.lexists(dst) and not same_path:
         if conflict == "skip":
             return {"skipped": True, "source": src, "destination": dst}
         if conflict == "error":
@@ -979,16 +1054,14 @@ def tool_file_manage(args: Dict[str, Any]) -> Any:
 
     os.makedirs(os.path.dirname(dst), exist_ok=True)
     if action in ("rename", "move"):
-        shutil.move(src, dst)
+        if same_path or _is_junction(src):
+            os.rename(src, dst)
+        else:
+            shutil.move(src, dst)
         return {"action": action, "source": src, "destination": dst}
 
     # copy
-    if os.path.islink(src):
-        os.symlink(os.readlink(src), dst)
-    elif os.path.isdir(src):
-        shutil.copytree(src, dst, symlinks=True)
-    else:
-        shutil.copy2(src, dst)
+    _copy_entry(src, dst)
     return {"action": "copy", "source": src, "destination": dst}
 
 
@@ -1043,12 +1116,12 @@ def tool_archive_inspect(args: Dict[str, Any]) -> Any:
                         skipped_unsafe += 1
                         continue
                     norm = os.path.normpath(info.filename).lstrip("/\\")
-                    if not norm or norm == "." or norm.startswith("..") or os.path.isabs(info.filename):
+                    if not norm or norm == "." or norm.startswith("..") or _invalid_relative(info.filename):
                         skipped_unsafe += 1
                         continue
                     out_p = os.path.abspath(os.path.join(dest_real, norm))
                     try:
-                        if os.path.commonpath([dest_real, out_p]) != dest_real or not _is_inside_dna(out_p, follow_final_symlink=False):
+                        if not _within(dest_real, os.path.realpath(out_p)) or not _is_inside_dna(out_p, follow_final_symlink=False):
                             skipped_unsafe += 1
                             continue
                     except ValueError:
@@ -1057,7 +1130,7 @@ def tool_archive_inspect(args: Dict[str, Any]) -> Any:
                     if info.is_dir():
                         os.makedirs(out_p, exist_ok=True)
                     else:
-                        if os.path.islink(out_p):
+                        if _link(out_p):
                             skipped_unsafe += 1
                             continue
                         os.makedirs(os.path.dirname(out_p), exist_ok=True)
@@ -1105,12 +1178,12 @@ def tool_archive_inspect(args: Dict[str, Any]) -> Any:
                         skipped_unsafe += 1
                         continue
                     norm = os.path.normpath(m.name).lstrip("/\\")
-                    if not norm or norm == "." or norm.startswith("..") or os.path.isabs(m.name):
+                    if not norm or norm == "." or norm.startswith("..") or _invalid_relative(m.name):
                         skipped_unsafe += 1
                         continue
                     out_p = os.path.abspath(os.path.join(dest_real, norm))
                     try:
-                        if os.path.commonpath([dest_real, out_p]) != dest_real or not _is_inside_dna(out_p, follow_final_symlink=False):
+                        if not _within(dest_real, os.path.realpath(out_p)) or not _is_inside_dna(out_p, follow_final_symlink=False):
                             skipped_unsafe += 1
                             continue
                     except ValueError:
@@ -1120,7 +1193,7 @@ def tool_archive_inspect(args: Dict[str, Any]) -> Any:
                         os.makedirs(out_p, exist_ok=True)
                     else:
                         fobj = tf.extractfile(m)
-                        if fobj is None or os.path.islink(out_p):
+                        if fobj is None or _link(out_p):
                             skipped_unsafe += 1
                             continue
                         os.makedirs(os.path.dirname(out_p), exist_ok=True)
@@ -1140,13 +1213,12 @@ def tool_archive_inspect(args: Dict[str, Any]) -> Any:
 
 
 def _plugin_entry(pdir: str, entry: str) -> str:
-    if (not isinstance(entry, str) or not entry.endswith(".py") or os.path.isabs(entry)
-            or ".." in entry.split("/") or os.path.islink(pdir)):
+    if (not isinstance(entry, str) or not entry.endswith(".py") or _invalid_relative(entry) or _link(pdir)):
         raise ValueError("Expected a relative Python entry inside the plugin directory")
     script = pdir
-    for part in entry.split("/"):
+    for part in entry.replace("\\", "/").split("/"):
         script = os.path.join(script, part)
-        if os.path.islink(script):
+        if _link(script):
             raise ValueError("Plugin entry must not traverse symlinks")
     if not os.path.isfile(script):
         raise ValueError("Plugin entry is not a regular file")
@@ -1158,12 +1230,12 @@ def _discover_plugins() -> List[Dict[str, Any]]:
     plugins: List[Dict[str, Any]] = []
     for folder in sorted(os.listdir(PLUGINS_DIR)):
         pdir = os.path.join(PLUGINS_DIR, folder)
-        if not os.path.isdir(pdir) or os.path.islink(pdir):
+        if not os.path.isdir(pdir) or _link(pdir):
             continue
         pjson = os.path.join(pdir, "plugin.json")
         try:
             if os.path.lexists(pjson):
-                if os.path.islink(pjson) or not os.path.isfile(pjson):
+                if _link(pjson) or not os.path.isfile(pjson):
                     continue
                 with open(pjson, encoding="utf-8") as f:
                     meta = json.load(f)
@@ -1221,8 +1293,10 @@ def tool_run_plugin(args: Dict[str, Any]) -> Any:
         "DNA_ENGINE": engine,
         "DNA_PLUGIN_DIR": match["dir"],
         "START_DIR": CONFIG_DIR,
-        "PATH": f"{tools_dir}:{env.get('PATH', '')}",
+        "PATH": tools_dir + os.pathsep + env.get('PATH', ''),
         "PYTHONUNBUFFERED": "1",
+        "PYTHONUTF8": "1",
+        "PYTHONIOENCODING": "utf-8",
     })
     for pm in match.get("parameters", []):
         pname = pm.get("name")
@@ -1237,12 +1311,13 @@ def tool_run_plugin(args: Dict[str, Any]) -> Any:
             raise ValueError(f"Undeclared plugin parameter: {key}")
         env[key] = str(value)
 
-    cmd = [sys.executable, _plugin_entry(match["dir"], match["entry"])]
+    cmd = [sys.executable, "-u", _plugin_entry(match["dir"], match["entry"])]
 
     proc = subprocess.run(
         cmd,
         cwd=match["dir"],
         env=env,
+        stdin=subprocess.DEVNULL,
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
         text=True,
@@ -1309,19 +1384,19 @@ def tool_decomp_versions(args: Dict[str, Any]) -> Any:
             raise ValueError(f"{key} must be a nonempty string")
         if key == "choice" and value not in _VERSION_FIELDS[key]["enum"]:
             raise ValueError("Unknown conflict resolution choice")
-        if key == "path" and (os.path.isabs(value) or any(c in ("..", ".git") for c in value.split("/"))):
+        if key == "path" and (_invalid_relative(value) or ".git" in value.replace("\\", "/").lower().split("/")):
             raise ValueError("Expected an ordinary project-relative file path")
     project = args.get("project")
     if not isinstance(project, str):
         raise ValueError("project must be a string")
     _, directory = resolve_project(project)
     tree = resolve_dna_path(os.path.join(directory, "decomp"))
-    if os.path.islink(directory) or os.path.islink(tree) or not os.path.isdir(tree):
+    if _link(directory) or _link(tree) or not os.path.isdir(tree):
         raise ValueError("Expected a local decomp directory in the selected project")
     # Use the engine shipped with *this* MCP installation, never a script from the project.
     engine = os.path.abspath(os.path.join(SCRIPT_DIR, "..", "engine", "decomp_versions.py"))
     proc = subprocess.run([sys.executable, engine, tree, action], input=json.dumps(options),
-                          capture_output=True, text=True, encoding="utf-8", timeout=1800)
+                          capture_output=True, text=True, encoding="utf-8", env=dict(os.environ, PYTHONIOENCODING="utf-8", PYTHONUTF8="1"), timeout=1800)
     try:
         result = json.loads(proc.stdout)
     except ValueError:
@@ -1345,7 +1420,7 @@ TOOL_SPECS: List[Tuple[Dict[str, Any], Callable[[Dict[str, Any]], Any]]] = [
     (
         {
             "name": "dna_list_projects",
-            "description": "List all DNA-desktop-linux projects under the configured projects root (DNA_* folders) with input/decomp/out item counts.",
+            "description": "List all DNA-desktop projects under the configured projects root (DNA_* folders) with input/decomp/out item counts.",
             "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False},
         },
         tool_list_projects,
@@ -1353,7 +1428,7 @@ TOOL_SPECS: List[Tuple[Dict[str, Any], Callable[[Dict[str, Any]], Any]]] = [
     (
         {
             "name": "dna_create_project",
-            "description": "Create a new DNA-desktop-linux project under the configured projects root/DNA_<name> with input/, decomp/config/, and out/ subdirectories.",
+            "description": "Create a new DNA-desktop project under the configured projects root/DNA_<name> with input/, decomp/config/, and out/ subdirectories.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -1409,7 +1484,7 @@ TOOL_SPECS: List[Tuple[Dict[str, Any], Callable[[Dict[str, Any]], Any]]] = [
     (
         {
             "name": "dna_get_settings",
-            "description": "Read DNA-desktop-linux settings from ~/.DNA/settings.json (including Ext4SparePercent 1%-10%, compression defaults, Super defaults, CreateTextBackup).",
+            "description": "Read DNA-desktop settings from ~/.DNA/settings.json (including Ext4SparePercent 1%-10%, compression defaults, Super defaults, CreateTextBackup).",
             "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False},
         },
         tool_get_settings,
@@ -1774,7 +1849,7 @@ TOOL_SPECS: List[Tuple[Dict[str, Any], Callable[[Dict[str, Any]], Any]]] = [
     (
         {
             "name": "dna_list_plugins",
-            "description": "List installed DNA-desktop-linux plugins in ~/.DNA/plugins (Python entries only).",
+            "description": "List installed DNA-desktop plugins in ~/.DNA/plugins (Python entries only).",
             "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False},
         },
         tool_list_plugins,
@@ -1782,7 +1857,7 @@ TOOL_SPECS: List[Tuple[Dict[str, Any], Callable[[Dict[str, Any]], Any]]] = [
     (
         {
             "name": "dna_run_plugin",
-            "description": "Execute a trusted installed DNA-desktop-linux Python plugin against a target project with optional parameter overrides.",
+            "description": "Execute a trusted installed DNA-desktop Python plugin against a target project with optional parameter overrides.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -1810,7 +1885,7 @@ TOOL_HANDLERS: Dict[str, Callable[[Dict[str, Any]], Any]] = {
 RESOURCES = [
     {
         "uri": "dna://settings",
-        "name": "DNA-desktop-linux Settings",
+        "name": "DNA-desktop Settings",
         "description": "Current ~/.DNA/settings.json configuration.",
         "mimeType": "application/json",
     },
@@ -1922,7 +1997,7 @@ def handle_request(req: Any) -> None:
             },
             "serverInfo": {"name": SERVER_NAME, "version": SERVER_VERSION},
             "instructions": (
-                "DNA-desktop-linux MCP server for Android ROM image unpacking, repacking, "
+                "DNA-desktop MCP server for Android ROM image unpacking, repacking, "
                 "Super/Payload/BR/DAT/ZSTD conversion, sandboxed the configured projects root file & prop editing, "
                 "archive inspection, and plugin execution. All project operations live under the configured workspace (DNA_* projects) "
                 "(input/, decomp/, out/)."

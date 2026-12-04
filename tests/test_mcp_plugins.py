@@ -1,4 +1,5 @@
 """Isolated Python plugin discovery, execution and registration compatibility tests."""
+from contextlib import closing
 import json
 import sqlite3
 import sys
@@ -57,7 +58,7 @@ class PluginTests(unittest.TestCase):
         self.make_plugin('xml', None, 'main.py').joinpath('index.xml').write_text('<action/>')
         linked = self.make_plugin('link', {})
         (linked / 'run.py').rename(linked / 'other.py')
-        (linked / 'run.py').symlink_to(linked / 'other.py')
+        mcp.create_link('other.py', linked / 'run.py')
         self.assertEqual([], mcp.tool_list_plugins({})['plugins'])
         for folder in self.plugins.iterdir():
             with self.assertRaises(FileNotFoundError):
@@ -66,14 +67,15 @@ class PluginTests(unittest.TestCase):
     def test_registration_keys(self):
         for old in [False, True]:
             db = self.plugins.parent / f'{old}.db'
-            with sqlite3.connect(db) as con:
+            with closing(sqlite3.connect(db)) as con:
                 con.execute('CREATE TABLE mcp_servers (id TEXT PRIMARY KEY, name TEXT, server_config TEXT, description TEXT)')
                 if old:
-                    con.execute('INSERT INTO mcp_servers(id) VALUES (?)', (installer.LEGACY_ID,))
+                    con.execute('INSERT INTO mcp_servers(id) VALUES (?)', (installer.LEGACY_IDS[0],))
+                con.commit()
             installer.install_to_ccswitch(str(db), '/test/dna-mcp', [])
-            with sqlite3.connect(db) as con:
+            with closing(sqlite3.connect(db)) as con:
                 self.assertEqual(con.execute('SELECT id, name FROM mcp_servers').fetchall(),
-                                 [(installer.LEGACY_ID if old else installer.DEFAULT_ID, 'DNA-desktop-linux')])
+                                 [(installer.DEFAULT_ID, installer.DEFAULT_NAME)])
 
 
 if __name__ == '__main__':

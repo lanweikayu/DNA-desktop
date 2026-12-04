@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
-End-to-end verification suite for installed DNA-desktop-linux (/usr/local/DNA).
-Set DNA_TEST_INSTALL_PREFIX to an extracted package root to test without installation.
+End-to-end verification against the installed app or an extracted package.
+Set DNA_TEST_APP_DIR on Windows, or DNA_TEST_INSTALL_PREFIX on Linux.
 Verifies strict DNA_xx/{input, decomp, out} layout + all formats + GUI smoke test.
 """
 import gzip
@@ -9,8 +9,8 @@ import http.server
 import json
 import lzma
 import os
+from pathlib import Path
 import shutil
-import signal
 import socketserver
 import struct
 import subprocess
@@ -21,22 +21,23 @@ import time
 import zipfile
 
 INSTALL_PREFIX = os.path.abspath(os.environ.get("DNA_TEST_INSTALL_PREFIX", "/"))
-INSTALL_DIR = os.path.join(INSTALL_PREFIX, "usr/local/DNA")
+WINDOWS = os.name == "nt"
+INSTALL_DIR = (os.path.abspath(os.environ.get("DNA_TEST_APP_DIR", os.path.join(os.environ.get("ProgramFiles", ""), "DNA Desktop")))
+               if WINDOWS else os.path.join(INSTALL_PREFIX, "usr/local/DNA"))
+PYTHON = os.path.join(INSTALL_DIR, "python", "python.exe") if WINDOWS else sys.executable
 ENGINE_DIR = os.path.join(INSTALL_DIR, "engine")
 INSTALLED_CLI = os.path.join(ENGINE_DIR, "dna_cli.py")
 INSTALLED_TOOLS = os.path.join(INSTALL_DIR, "tools")
-INSTALLED_GUI = os.path.join(INSTALL_DIR, "DNA-desktop-linux")
-INSTALLED_LAUNCHER = os.path.join(INSTALL_PREFIX, "usr/local/bin/DNA")
-HOME = os.path.expanduser("~")
-DNA_ROOT = os.path.join(HOME, "DNA")
-DNA_CFG = os.path.join(HOME, ".DNA")
+INSTALLED_GUI = os.path.join(INSTALL_DIR, "DNA.exe" if WINDOWS else "DNA-desktop-linux")
+INSTALLED_LAUNCHER = INSTALLED_GUI if WINDOWS else os.path.join(INSTALL_PREFIX, "usr/local/bin/DNA")
+
 
 
 def run_cli(*args):
     env = os.environ.copy()
     env["DNA_TOOLS_DIR"] = INSTALLED_TOOLS
-    env["PATH"] = f"{INSTALLED_TOOLS}:{env.get('PATH', '')}"
-    p = subprocess.run(["python3", "-u", INSTALLED_CLI, *args], env=env, capture_output=True, text=True)
+    env["PATH"] = INSTALLED_TOOLS + os.pathsep + env.get("PATH", "")
+    p = subprocess.run([PYTHON, "-u", INSTALLED_CLI, *args], env=env, capture_output=True, text=True, encoding="utf-8")
     if p.returncode != 0:
         print(f"FAIL: dna_cli {' '.join(args)}")
         print("STDOUT:\n" + p.stdout)
@@ -45,17 +46,20 @@ def run_cli(*args):
     return p.stdout
 
 
-def main():
+def main(home):
+    DNA_ROOT = os.path.join(home, 'DNA')
+    DNA_CFG = os.path.join(home, '.DNA')
+    os.environ.update(HOME=home, USERPROFILE=home, DNA_HOME=home, PYTHONIOENCODING="utf-8", PYTHONUTF8="1")
     print("=== [1] Verify Installed Package Layout ===")
     assert os.path.isfile(INSTALLED_GUI) and os.access(INSTALLED_GUI, os.X_OK)
     assert os.path.isfile(INSTALLED_LAUNCHER) and os.access(INSTALLED_LAUNCHER, os.X_OK)
     assert os.path.isfile(INSTALLED_CLI)
     for tool in (
         "mke2fs", "e2fsdroid", "resize2fs", "mkfs.erofs", "extract.erofs",
-        "mkfs.f2fs", "sload.f2fs", "extract.f2fs", "lpmake", "magiskboot",
+        "mkfs.f2fs", "sload.f2fs", "f2fs_extract" if WINDOWS else "extract.f2fs", "lpmake", "magiskboot",
         "simg2img", "img2simg", "brotli", "zstd", "cpio", "busybox"
     ):
-        tpath = os.path.join(INSTALLED_TOOLS, tool)
+        tpath = os.path.join(INSTALLED_TOOLS, tool + (".exe" if WINDOWS else ""))
         assert os.path.isfile(tpath) and os.access(tpath, os.X_OK), f"Missing tool: {tpath}"
     print(f"  [OK] {INSTALL_DIR}, launcher and 16 x86_64 tools verified.")
 
@@ -65,8 +69,6 @@ def main():
     os.makedirs(DNA_ROOT, exist_ok=True)
     os.makedirs(os.path.join(DNA_CFG, "plugins"), exist_ok=True)
     proj = os.path.join(DNA_ROOT, "DNA_e2e_autotest")
-    if os.path.exists(proj):
-        shutil.rmtree(proj)
     inp = os.path.join(proj, "input")
     dec = os.path.join(proj, "decomp")
     out_d = os.path.join(proj, "out")
@@ -78,7 +80,8 @@ def main():
         f.write("ro.build.version.release=15\nro.product.model=DNA-Test\n")
     with open(os.path.join(dec, "sysdemo/bin/app"), "w") as f:
         f.write("#!/bin/sh\necho ok\n")
-    os.symlink("build.prop", os.path.join(dec, "sysdemo/prop_link"))
+    from rom_links import create_link, read_link
+    create_link("build.prop", os.path.join(dec, "sysdemo/prop_link"))
 
     tmp_http = tempfile.mkdtemp(prefix="dna_http_")
     try:
@@ -94,7 +97,7 @@ def main():
         shutil.copy2(os.path.join(out_d, "sysdemo.img"), os.path.join(inp, "p_ext4.img"))
         run_cli("extract", "p_ext4.img", "--project", proj)
         assert os.path.isfile(os.path.join(dec, "p_ext4/build.prop"))
-        assert os.path.islink(os.path.join(dec, "p_ext4/prop_link"))
+        assert read_link(os.path.join(dec, "p_ext4/prop_link")) == "build.prop"
         assert os.path.isfile(os.path.join(dec, "config/p_ext4_fs_config"))
         assert os.path.isfile(os.path.join(dec, "config/p_ext4_file_contexts"))
 
@@ -117,6 +120,25 @@ def main():
         assert os.path.isfile(os.path.join(dec, "p_f2fs/build.prop"))
         assert os.path.isfile(os.path.join(dec, "config/p_f2fs_fs_config"))
         assert os.path.isfile(os.path.join(dec, "config/p_f2fs_file_contexts"))
+
+        if WINDOWS:
+            # A former Windows extractor returned mojibake and dropped inline SELinux xattrs.
+            tree = Path(dec, "locale")
+            tree.mkdir()
+            (tree / "中文").write_bytes(b"roundtrip")
+            create_link("/system/中文", tree / "link")
+            cfg = Path(dec, "config")
+            (cfg / "locale_fs_config").write_text("locale/中文 1001 1002 0640\n", encoding="utf-8")
+            (cfg / "locale_file_contexts").write_text("/locale/中文 u:object_r:dna_test_file:s0\n", encoding="utf-8")
+            run_cli("repack", "locale", "--project", proj, "--fs", "f2fs", "--format", "0")
+            shutil.copy2(Path(out_d, "locale.img"), Path(inp, "locale.img"))
+            run_cli("extract", "locale.img", "--project", proj)
+            assert (tree / "中文").read_bytes() == b"roundtrip"
+            assert read_link(tree / "link") == "/system/中文"
+            assert ["locale/中文", "1001", "1002", "0640"] in [
+                line.split()[:4] for line in (cfg / "locale_fs_config").read_text(encoding="utf-8").splitlines()
+            ]
+            assert "u:object_r:dna_test_file:s0" in (cfg / "locale_file_contexts").read_text(encoding="utf-8")
 
         # Clean re-unpack test: user-added files (including read-only dir/file) & stale config lines MUST disappear
         for pname in ("p_ext4", "p_erofs"):
@@ -153,10 +175,10 @@ def main():
                 os.remove(p_old)
         env_skip = os.environ.copy()
         env_skip["DNA_TOOLS_DIR"] = INSTALLED_TOOLS
-        env_skip["PATH"] = f"{INSTALLED_TOOLS}:{env_skip.get('PATH', '')}"
+        env_skip["PATH"] = INSTALLED_TOOLS + os.pathsep + env_skip.get("PATH", "")
         skip_proc = subprocess.run(
-            ["python3", "-u", INSTALLED_CLI, "repack", "sysdemo,nonexistent_bad_part,p_ext4", "--project", proj, "--fs", "ext4", "--out-type", "img"],
-            env=env_skip, capture_output=True, text=True
+            [PYTHON, "-u", INSTALLED_CLI, "repack", "sysdemo,nonexistent_bad_part,p_ext4", "--project", proj, "--fs", "ext4", "--out-type", "img"],
+            env=env_skip, capture_output=True, text=True, encoding="utf-8"
         )
         assert skip_proc.returncode == 1, f"Expected exit code 1 when one partition fails, got {skip_proc.returncode}"
         assert os.path.isfile(os.path.join(out_d, "sysdemo.img")), "First partition missing!"
@@ -197,6 +219,14 @@ def main():
         run_cli("extract", "chain.new.dat.br", "--project", proj, "--delete", "1")
         assert os.path.isfile(os.path.join(dec, "chain/build.prop"))
         assert os.path.isfile(os.path.join(dec, "config/chain_fs_config"))
+        run_cli("repack", "sysdemo", "--project", proj, "--fs", "ext4", "--out-type", "dat")
+        data = Path(out_d, "sysdemo.new.dat").read_bytes()
+        split = len(data) // 2
+        Path(inp, "split.new.dat").write_bytes(data[:split])
+        Path(inp, "split.new.dat.1").write_bytes(data[split:])
+        shutil.copy2(Path(out_d, "sysdemo.transfer.list"), Path(inp, "split.transfer.list"))
+        run_cli("extract", "split.new.dat", "--project", proj)
+        assert Path(dec, "split/build.prop").read_bytes() == Path(dec, "sysdemo/build.prop").read_bytes()
         print("  [OK] BR -> DAT -> IMG -> decomp + permissions verified.")
 
         print("=== [4] Verify Super Raw & Sparse (VAB / AB / A-only) + 0B Ignore & Naming ===")
@@ -230,7 +260,7 @@ def main():
         vab_b_super = os.path.join(tmp_http, "vab_slotb.img")
         sz_e4 = os.path.getsize(os.path.join(inp, "p_ext4.img"))
         subprocess.run([
-            os.path.join(INSTALLED_TOOLS, "lpmake"),
+            os.path.join(INSTALLED_TOOLS, "lpmake.exe" if WINDOWS else "lpmake"),
             "--metadata-size", "65536", "--super-name", "super",
             "--device", "super:134217728", "--metadata-slots", "3", "--virtual-ab",
             "--group", "qti_dynamic_partitions_a:133169152",
@@ -281,12 +311,14 @@ def main():
         print("  [OK] Super VAB (slot A & slot B) / Dual-AB / A-only / --source-dir out unpack, 0B ignore, and naming verified.")
 
         print("=== [5] Verify Kernel/Boot Image (input -> decomp -> out) ===")
-        ram_src = os.path.join(tmp_http, "ram")
-        os.makedirs(ram_src, exist_ok=True)
-        with open(os.path.join(ram_src, "init"), "w") as f:
-            f.write("#!/bin/sh\n")
         cpio_f = os.path.join(tmp_http, "r.cpio")
-        subprocess.run(f'cd "{ram_src}" && find . | sed 1d | sed "s|^\\./||" | "{INSTALLED_TOOLS}/cpio" -H newc -R 0:0 -o -F "{cpio_f}"', shell=True, check=True)
+        # Construct the input fixture independently from the engine's CPIO writer.
+        with open(cpio_f, "wb") as archive:
+            for name, data, mode in [("init", b"#!/bin/sh\n", 0o100755), ("TRAILER!!!", b"", 0)]:
+                fields = (1, mode, 0, 0, 1, 0, len(data), 0, 0, 0, 0, len(name) + 1, 0)
+                archive.write(b"070701" + b"".join(f"{n:08x}".encode() for n in fields) + name.encode() + b"\0")
+                archive.write(bytes(-archive.tell() % 4) + data)
+                archive.write(bytes(-archive.tell() % 4))
         ram_gz = gzip.compress(open(cpio_f, "rb").read())
         kern = b"\x00" * 4096
         pad = lambda b: b + (b"\x00" * ((4096 - len(b) % 4096) % 4096))
@@ -351,6 +383,14 @@ def main():
         zpath = os.path.join(tmp_http, "cloud_ota.zip")
         with zipfile.ZipFile(zpath, "w", compression=zipfile.ZIP_STORED) as zf:
             zf.writestr("payload.bin", pbytes)
+        payload = Path(tmp_http, "payload.bin")
+        payload.write_bytes(pbytes)
+        for source in (str(payload), zpath):
+            assert len(json.loads(run_cli("payload-list", source))) == 2
+            run_cli("payload-extract", source, "--project", proj, "--partitions", "init_boot")
+            extracted = Path(inp, "init_boot.img")
+            assert extracted.read_bytes() == d1
+            extracted.unlink()
 
         class RangeHandler(http.server.SimpleHTTPRequestHandler):
             def __init__(self, *a, **kw):
@@ -385,6 +425,7 @@ def main():
             assert open(os.path.join(inp, "vbmeta.img"), "rb").read() == b"Y" * 4096
         finally:
             srv.shutdown()
+            srv.server_close()
         print("  [OK] Payload local & cloud Range extraction to input/ verified.")
 
         print("=== [8] Verify Sample Plugin Execution ===")
@@ -402,21 +443,22 @@ def main():
             "DNA_ENGINE": INSTALLED_CLI,
             "SHOW_BUILD_PROP": "1",
         })
-        pr = subprocess.run([sys.executable, "-u", sample_py], env=penv, capture_output=True, text=True, check=True)
+        pr = subprocess.run([PYTHON, "-u", sample_py], env=penv, capture_output=True, text=True, encoding="utf-8", check=True)
         assert "ro.product.model=DNA-Test" in pr.stdout
         print("  [OK] Sample plugin executed cleanly.")
 
         print("=== [9] Verify `DNA` GUI Launch Smoke Test ===")
         # The installed launcher uses absolute system paths. In a staged tree,
         # check its target, then launch that exact binary from the extracted package.
-        with open(INSTALLED_LAUNCHER, encoding="utf-8") as launcher:
-            assert 'exec /usr/local/DNA/DNA-desktop-linux "$@"' in launcher.read()
-        gui = INSTALLED_GUI if INSTALL_PREFIX != "/" else INSTALLED_LAUNCHER
+        if not WINDOWS:
+            with open(INSTALLED_LAUNCHER, encoding="utf-8") as launcher:
+                assert 'exec /usr/local/DNA/DNA-desktop-linux "$@"' in launcher.read()
+        gui = INSTALLED_GUI if WINDOWS or INSTALL_PREFIX != "/" else INSTALLED_LAUNCHER
         gui_proc = subprocess.Popen([gui], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
         time.sleep(3.0)
         alive = gui_proc.poll() is None
         if alive:
-            gui_proc.send_signal(signal.SIGTERM)
+            gui_proc.terminate()
             try:
                 gui_proc.wait(timeout=5)
             except subprocess.TimeoutExpired:
@@ -438,4 +480,5 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    with tempfile.TemporaryDirectory(prefix="DNA 测试 " if WINDOWS else "dna-e2e-") as home:
+        main(home)

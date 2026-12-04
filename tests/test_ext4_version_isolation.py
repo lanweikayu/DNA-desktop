@@ -25,10 +25,14 @@ class Ext4VersionIsolation(unittest.TestCase):
             env = dict(HOME=tmp, PATH='/usr/sbin:/usr/bin:/sbin:/bin', LC_ALL='C.UTF-8',
                        GIT_CONFIG_NOSYSTEM='1', DNA_TOOLS_DIR=str(SRC / 'tools'),
                        PYTHONDONTWRITEBYTECODE='1')
+            if os.name == 'nt':
+                tool_dir = Path(os.environ.get('DNA_TOOLS_DIR', SRC / 'tools-windows'))
+                env.update(os.environ, HOME=tmp, USERPROFILE=tmp, PYTHONUTF8='1', LC_ALL='C.UTF-8',
+                           PATH=str(tool_dir) + os.pathsep + os.environ['PATH'], DNA_TOOLS_DIR=str(tool_dir))
 
             def run(*args, success=True):
                 p = subprocess.run(args, cwd=home, env=env, stdout=subprocess.PIPE,
-                                   stderr=subprocess.STDOUT, text=True, timeout=60)
+                                   stderr=subprocess.STDOUT, encoding='utf-8', errors='replace', timeout=60)
                 self.assertEqual(p.returncode == 0, success, p.stdout)
                 return p.stdout
 
@@ -41,7 +45,8 @@ class Ext4VersionIsolation(unittest.TestCase):
             def pack(**kwargs):
                 return cli('repack', 'vendor', '--fs', 'ext4', '--format', '0', **kwargs)
 
-            run('mke2fs', '-q', '-F', '-t', 'ext4', '-b', '4096', '-d', seed, img, '2048')
+            mke2fs = tool_dir / 'mke2fs.exe' if os.name == 'nt' else 'mke2fs'
+            run(mke2fs, '-q', '-F', '-t', 'ext4', '-b', '4096', '-d', seed.as_posix(), img.as_posix(), '2048')
             extract()
             partition = decomp / 'vendor'
             self.assertEqual((partition / 'sample').read_text(), 'original')
@@ -64,7 +69,14 @@ class Ext4VersionIsolation(unittest.TestCase):
             out = project / 'out' / img.name
             dump = home / 'dump'
             dump.mkdir()
-            run('debugfs', '-R', f'rdump / {dump}', out)
+            if os.name == 'nt':
+                # Inspect with the bundled Python reader; debugfs is not distributed on Windows.
+                sys.path.insert(0, str(SRC / 'engine'))
+                from imgextractor import Extractor
+                Extractor().main(str(out), str(dump))
+                dump = dump / 'vendor'
+            else:
+                run('debugfs', '-R', f'rdump / {dump}', out)
             self.assertEqual((dump / 'sample').read_text(), 'modified')
             self.assertFalse(any(f.name.casefold() == '.git' for f in dump.rglob('*')))
             extract()

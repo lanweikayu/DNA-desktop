@@ -118,7 +118,7 @@
                    AcceptsReturn="True"
                    AcceptsTab="True"
                    TextWrapping="Wrap"
-                   FontFamily="JetBrains Mono, DejaVu Sans Mono, Ubuntu Mono, Liberation Mono, Noto Sans Mono CJK SC, Droid Sans Fallback, monospace"
+                   FontFamily="Cascadia Mono, Consolas, Microsoft YaHei UI, JetBrains Mono, DejaVu Sans Mono, Ubuntu Mono, Liberation Mono, Noto Sans Mono CJK SC, Droid Sans Fallback, monospace"
                    FontSize="13.5"
                    Padding="12,10"
                    BorderThickness="0"

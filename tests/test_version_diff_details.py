@@ -6,6 +6,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'src/engine'))
 from decomp_versions import History, VersionError
+from rom_links import create_link
 
 
 class DiffDetails(unittest.TestCase):
@@ -24,11 +25,11 @@ class DiffDetails(unittest.TestCase):
                  'x.json': ('{"key":1}', '{"key":2}'), 'readme.md': ('# Old', '# New'),
                  'config.xml': ('<old/>', '<new/>')}
         for name, (old, _) in files.items():
-            (self.root/name).write_text(old)
+            (self.root/name).write_text(old, encoding='utf-8')
         initial = self.history.run('init', {})['head']
         for name, (old, new) in files.items():
             self.assertIn('+'+old+'\n', self.diff(path=name, target=initial)['diff'])
-            (self.root/name).write_text(new)
+            (self.root/name).write_text(new, encoding='utf-8')
             patch = self.diff(path=name, working=True)['diff']
             self.assertIn('-'+old+'\n', patch)
             self.assertIn('+'+new+'\n', patch)
@@ -68,10 +69,15 @@ class DiffDetails(unittest.TestCase):
         (outside/'x').write_text('private\n')
         (self.root/'nested/x').unlink()
         (self.root/'nested').rmdir()
-        (self.root/'nested').symlink_to(outside)
+        create_link(str(outside), self.root/'nested')
         patch = self.diff(working=True,path='nested')['diff']
         self.assertIn(str(outside), patch)
         self.assertNotIn('private', self.diff(working=True,path='nested/x')['diff'])
+        if sys.platform == 'win32':
+            import _winapi
+            (self.root/'nested').unlink()
+            _winapi.CreateJunction(str(outside), str(self.root/'nested'))
+            self.assertEqual(self.history.work_file('nested/x', True), (None, None))
 
 
 if __name__ == '__main__':

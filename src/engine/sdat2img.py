@@ -81,8 +81,12 @@ def img2sdat(input_sparse_img: str, out_dir: str, prefix: str, version: int = 4)
     os.makedirs(out_dir, exist_ok=True)
     tgt = sparse_img.SparseImage(input_sparse_img)
     out_prefix = os.path.join(out_dir, prefix)
-    b = blockimgdiff.BlockImageDiff(tgt, None, version)
-    b.Compute(out_prefix)
+    try:
+        b = blockimgdiff.BlockImageDiff(tgt, None, version)
+        b.Compute(out_prefix)
+    finally:
+        # Windows cannot replace or remove a sparse intermediate while open.
+        tgt.simg_f.close()
     return (
         f"{out_prefix}.new.dat",
         f"{out_prefix}.transfer.list",

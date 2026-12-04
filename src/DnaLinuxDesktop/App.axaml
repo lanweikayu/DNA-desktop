@@ -7,7 +7,7 @@
     <FluentTheme />
 
     <Style Selector="Window">
-      <Setter Property="FontFamily" Value="Noto Sans CJK SC, Noto Sans SC, WenQuanYi Micro Hei, Droid Sans Fallback, Inter, DejaVu Sans, sans-serif" />
+      <Setter Property="FontFamily" Value="Microsoft YaHei UI, Segoe UI, Noto Sans CJK SC, Noto Sans SC, WenQuanYi Micro Hei, Droid Sans Fallback, Inter, DejaVu Sans, sans-serif" />
     </Style>
 
     <Style Selector="CheckBox /template/ ContentPresenter">

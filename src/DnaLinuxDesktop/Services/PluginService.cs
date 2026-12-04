@@ -1,6 +1,5 @@
 using System.Diagnostics;
 using System.IO.Compression;
-using System.Text;
 using System.Text.Json;
 using DnaLinuxDesktop.Models;
 
@@ -54,7 +53,8 @@ public class PluginService
     {
         var entry = plugin.Entry;
         if (plugin.Interpreter != "python3" || string.IsNullOrEmpty(entry) ||
-            Path.IsPathRooted(entry) || !entry.EndsWith(".py", StringComparison.Ordinal) || entry.Split('/').Contains(".."))
+            Path.IsPathRooted(entry) || !entry.EndsWith(".py", StringComparison.Ordinal) ||
+            entry.Split('/').Any(part => !AppPaths.IsValidName(part)))
             throw new InvalidDataException("插件仅支持目录内的相对 .py 入口及 python3 解释器");
         var path = Path.GetFullPath(plugin.FolderPath);
         if (new DirectoryInfo(path).LinkTarget != null) throw new InvalidDataException("插件目录不能是符号链接");
@@ -113,12 +113,14 @@ public class PluginService
         if (!Directory.Exists(sourceFolder))
             return (false, $"插件目录不存在: {sourceFolder}");
 
-        var folderName = string.IsNullOrWhiteSpace(customName) ? Path.GetFileName(sourceFolder.TrimEnd('/')) : customName;
-        if (folderName is "." or ".." || string.IsNullOrWhiteSpace(folderName) || Path.GetFileName(folderName) != folderName)
+        var folderName = string.IsNullOrWhiteSpace(customName) ? Path.GetFileName(Path.TrimEndingDirectorySeparator(sourceFolder)) : customName;
+        if (!AppPaths.IsValidName(folderName))
             return (false, "插件目录名无效");
         var destDir = Path.GetFullPath(Path.Combine(AppPaths.PluginsDir, folderName));
         var sourceDir = Path.TrimEndingDirectorySeparator(Path.GetFullPath(sourceFolder));
-        if (destDir == sourceDir || destDir.StartsWith(sourceDir + "/", StringComparison.Ordinal) || sourceDir.StartsWith(destDir + "/", StringComparison.Ordinal))
+        if (destDir.Equals(sourceDir, AppPaths.PathComparison) ||
+            destDir.StartsWith(sourceDir + Path.DirectorySeparatorChar, AppPaths.PathComparison) ||
+            sourceDir.StartsWith(destDir + Path.DirectorySeparatorChar, AppPaths.PathComparison))
             return (false, "插件源目录和安装目录不能重叠");
         try
         {
@@ -135,11 +137,12 @@ public class PluginService
     {
         AppPaths.EnsureDirectories();
         int count = 0;
-        var rootFull = Path.GetFullPath(AppPaths.PluginsDir).TrimEnd('/') + "/";
+        var rootFull = Path.TrimEndingDirectorySeparator(Path.GetFullPath(AppPaths.PluginsDir)) + Path.DirectorySeparatorChar;
         foreach (var name in folderNames.Distinct())
         {
+            if (!AppPaths.IsValidName(name)) continue;
             var target = Path.GetFullPath(Path.Combine(AppPaths.PluginsDir, name));
-            if (!target.StartsWith(rootFull, StringComparison.Ordinal))
+            if (!target.StartsWith(rootFull, AppPaths.PathComparison))
                 continue;
             if (Directory.Exists(target))
             {
@@ -163,20 +166,9 @@ public class PluginService
 
         try
         {
-            var psi = new ProcessStartInfo
-            {
-                WorkingDirectory = plugin.FolderPath,
-                RedirectStandardOutput = true,
-                RedirectStandardError = true,
-                UseShellExecute = false,
-                CreateNoWindow = true,
-                StandardOutputEncoding = Encoding.UTF8,
-                StandardErrorEncoding = Encoding.UTF8
-            };
-
-            var existingPath = Environment.GetEnvironmentVariable("PATH") ?? "/usr/local/bin:/usr/bin:/bin";
-            psi.Environment["PATH"] = $"{AppPaths.ToolsDir}:{existingPath}";
-            psi.Environment["PYTHONUNBUFFERED"] = "1";
+            var entryPath = GetPythonEntry(plugin);
+            var psi = AppPaths.PythonProcess(entryPath);
+            psi.WorkingDirectory = plugin.FolderPath;
             psi.Environment["DNA_DIR"] = AppPaths.ProjectsRootDir;
             psi.Environment["DNA_PRO"] = projectDir;
             psi.Environment["DNA_INPUT"] = Path.Combine(projectDir, "input");
@@ -193,11 +185,7 @@ public class PluginService
             foreach (var kv in paramValues)
                 psi.Environment[kv.Key] = kv.Value;
 
-            var entryPath = GetPythonEntry(plugin);
-            psi.FileName = "python3";
-            psi.ArgumentList.Add("-u");
-            psi.ArgumentList.Add(entryPath);
-            log.Command($"python3 -u {entryPath}");
+            log.Command($"{psi.FileName} -X utf8 -u {entryPath}");
 
             using var proc = new Process { StartInfo = psi };
             if (!proc.Start())

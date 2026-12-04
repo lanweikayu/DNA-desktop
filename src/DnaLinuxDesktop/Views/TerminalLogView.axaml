@@ -101,7 +101,7 @@
                        Classes.is-error="{Binding IsError}"
                        Text="{Binding Text}"
                        TextWrapping="Wrap"
-                       FontFamily="JetBrains Mono, DejaVu Sans Mono, Ubuntu Mono, Liberation Mono, Noto Sans Mono CJK SC, Droid Sans Fallback, monospace"
+                       FontFamily="Cascadia Mono, Consolas, Microsoft YaHei UI, JetBrains Mono, DejaVu Sans Mono, Ubuntu Mono, Liberation Mono, Noto Sans Mono CJK SC, Droid Sans Fallback, monospace"
                        FontSize="{Binding $parent[UserControl].((vm:MainWindowViewModel)DataContext).Terminal.FontSize}" />
           </DataTemplate>
         </ListBox.ItemTemplate>

@@ -2,7 +2,6 @@
 """Local-only history for an explicitly initialized decomp directory. JSON stdin/stdout."""
 import contextlib
 import difflib
-import fcntl
 import json
 import os
 from pathlib import Path
@@ -12,6 +11,10 @@ import stat
 import subprocess
 import sys
 import tempfile
+# CPython's Windows embeddable distribution isolates sys.path from argv[0].
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from history_platform import has_mounts, is_reparse, project_lock, remove_metadata, windows_work_file
+from rom_links import decode_link
 
 
 class VersionError(ValueError):
@@ -35,30 +38,41 @@ class History:
         self.meta = self.root / '.git'
         self.marker = self.meta / 'dna-version-format'
         self.preview_file = self.meta / 'dna-return-branch'
+        bundled_git = Path(__file__).resolve().parents[1] / 'git/cmd/git.exe'
+        self.executable = str(bundled_git) if os.name == 'nt' and bundled_git.is_file() else shutil.which('git')
         self.env = dict(PATH=os.defpath, HOME='/dev/null', XDG_CONFIG_HOME='/dev/null',
                         LC_ALL='C.UTF-8', GIT_CONFIG_NOSYSTEM='1', GIT_CONFIG_GLOBAL='/dev/null',
                         GIT_ATTR_NOSYSTEM='1', GIT_ALLOW_PROTOCOL='', GIT_TERMINAL_PROMPT='0',
                         GIT_NO_REPLACE_OBJECTS='1', GIT_LITERAL_PATHSPECS='1', GIT_EDITOR='false')
+        if os.name == 'nt':
+            for name in ('SystemRoot', 'TEMP', 'TMP', 'ComSpec'):
+                if name in os.environ:
+                    self.env[name] = os.environ[name]
+            self.env['PATH'] = os.pathsep.join([str(Path(self.executable).parent) if self.executable else '',
+                                                str(Path(os.environ['SystemRoot']) / 'System32')])
 
     def git(self, *args, check=True, data=None):
-        cmd = ['git', '--git-dir='+str(self.meta), '--work-tree='+str(self.root),
+        require(self.executable, 'Git was not found')
+        cmd = [self.executable, '--git-dir='+str(self.meta), '--work-tree='+str(self.root),
                '-c', 'core.hooksPath=/dev/null', '-c', 'gc.auto=0', '-c', 'maintenance.auto=false',
                '-c', 'core.attributesFile=/dev/null', '-c', 'core.excludesFile=/dev/null',
                '-c', 'user.name=DNA Local History', '-c', 'user.email=local@dna.invalid',
-               '-c', 'commit.gpgSign=false', '-c', 'core.looseCompression=1', *args]
+               '-c', 'commit.gpgSign=false', '-c', 'core.looseCompression=1',
+               '-c', 'core.autocrlf=false', '-c', 'core.longpaths=true', *args]
         r = subprocess.run(cmd, input=data or b'', cwd=self.root, env=self.env, capture_output=True)
         if check and r.returncode:
             raise VersionError(text(r.stderr or r.stdout).strip()[:4096] or 'Git operation failed')
         return r.stdout if check else r
 
     def guard(self):
-        require(self.meta.is_dir() and not self.meta.is_symlink(), 'External Git directories are not supported')
+        require(self.meta.is_dir() and not self.meta.is_symlink() and not is_reparse(self.meta.lstat()),
+                'External Git directories are not supported')
         # No linked metadata, worktree pointers, alternates or partial clones.
         for root, dirs, files in os.walk(self.meta):
             for name in dirs + files:
                 p = Path(root, name)
                 st = p.lstat()
-                require(stat.S_ISDIR(st.st_mode) or (stat.S_ISREG(st.st_mode) and st.st_nlink == 1),
+                require(not is_reparse(st) and (stat.S_ISDIR(st.st_mode) or (stat.S_ISREG(st.st_mode) and st.st_nlink == 1)),
                         'External or non-regular Git metadata is not supported')
         require(self.marker.is_file() and self.marker.read_bytes() == b'DNA decomp v1\n',
                 'This directory is not a DNA-managed local repository')
@@ -66,11 +80,13 @@ class History:
                                                         'objects/info/http-alternates','info/grafts','config.worktree', 'remotes', 'branches/remote')),
                 'Linked repositories and external object stores are not supported')
         # Parse without reading includes or using this repository's config as configuration.
-        config = subprocess.run(['git','config','--no-includes','--file',str(self.meta/'config'),'-z','--list'],
-                                cwd='/', env=self.env, check=True, capture_output=True).stdout
+        config = subprocess.run([self.executable,'config','--no-includes','--file',str(self.meta/'config'),'-z','--list'],
+                                cwd=self.root.anchor, env=self.env, check=True, capture_output=True).stdout
         allowed = {b'core.repositoryformatversion\n0', b'core.filemode\ntrue', b'core.bare\nfalse', b'core.logallrefupdates\ntrue'}
+        if os.name == 'nt':
+            allowed.update([b'core.filemode\nfalse', b'core.ignorecase\ntrue', b'core.symlinks\nfalse'])
         require(set(config.rstrip(b'\0').split(b'\0')) <= allowed, 'Unsupported repository configuration (local history only)')
-        head = (self.meta/'HEAD').read_text().strip()
+        head = (self.meta/'HEAD').read_text(encoding='utf-8').strip()
         require(head.startswith('ref: refs/heads/') or re.fullmatch('[0-9a-f]{40}',head), 'Unsupported HEAD')
 
     def tree_guard(self):
@@ -79,6 +95,10 @@ class History:
                 if '.git' in dirs:
                     dirs.remove('.git')
             require(not any(n.casefold()=='.git' for n in dirs+files), 'Nested Git metadata is not supported')
+            if os.name == 'nt':
+                for name in dirs:
+                    entry = (Path(root) / name).lstat()
+                    require(not is_reparse(entry) or stat.S_ISLNK(entry.st_mode), 'Mounted project content is not supported')
 
     def name(self, value):
         require(isinstance(value,str) and value and not value.startswith('-') and value != 'HEAD' and len(value)<=200,
@@ -103,7 +123,7 @@ class History:
         branch = text(result.stdout).strip()[len('refs/heads/'):] or None
         origin = original_tip = None
         if self.preview_file.exists():
-            record = self.preview_file.read_text().splitlines()
+            record = self.preview_file.read_text(encoding='utf-8').splitlines()
             if len(record) == 2:
                 origin, original_tip = record
                 require(branch == origin and re.fullmatch('[0-9a-f]{40}', original_tip),
@@ -137,7 +157,7 @@ class History:
             (self.meta/'info/attributes').write_text('* -text -ident -filter -working-tree-encoding -crlf !eol\n')
             self.snapshot(msg,True)
         except BaseException:
-            shutil.rmtree(self.meta)
+            remove_metadata(self.meta)
             raise
 
     def log(self, limit):
@@ -154,6 +174,8 @@ class History:
     def work_file(self, path, read=False):
         """Inspect the file itself, never following a ROM symlink (including ancestors)."""
         parts = self.path(path).split('/')
+        if os.name == 'nt':
+            return windows_work_file(self.root, parts, self.PREVIEW_LIMIT, read)
         directory = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
         with contextlib.ExitStack() as stack:
             def opened(name, flags, parent=None):
@@ -183,6 +205,10 @@ class History:
 
     @staticmethod
     def preview_lines(data):
+        if os.name == 'nt':
+            link = decode_link(data)
+            if link is not None:
+                return [link]
         # Android XML may be UTF-16; a NUL byte alone is not a binary test for BOM text.
         encoding = ('utf-32' if data.startswith((b'\xff\xfe\0\0', b'\0\0\xfe\xff')) else
                     'utf-16' if data.startswith((b'\xff\xfe', b'\xfe\xff')) else 'utf-8')
@@ -269,11 +295,14 @@ class History:
     def path(self,value):
         require(isinstance(value,str) and value and not Path(value).is_absolute() and
                 all(x not in ('','.','..') and x.casefold()!='.git' for x in value.split('/')), 'Invalid relative path')
+        if os.name == 'nt':
+            require(not Path(value).drive and '\\' not in value and
+                    not any(os.path.isreserved(p) for p in value.split('/')), 'Invalid relative path')
         return value
 
     def save_origin(self, branch, revision):
         # Atomic replacement prevents a partial record after a process restart.
-        with tempfile.NamedTemporaryFile(mode='w', dir=self.meta, delete=False) as tmp:
+        with tempfile.NamedTemporaryFile(mode='w', encoding='utf-8', dir=self.meta, delete=False) as tmp:
             tmp.write(branch+'\n'+revision+'\n')
         os.replace(tmp.name, self.preview_file)
 
@@ -288,10 +317,7 @@ class History:
         target = state['return_revision'] or tip
         require(not any((self.meta/p).exists() for p in ('index.lock','HEAD.lock')), 'Repository is busy')
         # Refuse bind mounts too: Git must never delete files on another tree.
-        root = os.fsencode(self.root)
-        for line in Path('/proc/self/mountinfo').read_bytes().splitlines():
-            mount = re.sub(rb'\\\\([0-7]{3})', lambda m: bytes([int(m[1], 8)]), line.split()[4])
-            require(not mount.startswith(root+b'/'), 'Mounted project content is not supported')
+        require(not has_mounts(self.root), 'Mounted project content is not supported')
         self.tree_guard()
         self.git('read-tree','--reset','-n','-u',target)
         # Restore tracked files before deleting unrelated untracked files. Git's
@@ -306,8 +332,8 @@ class History:
         batch = []; size = 0
         for path in pending:
             if not path: continue
-            batch.append(path); size += len(path) + 8
-            if size >= 65536:
+            batch.append(os.fsdecode(path)); size += len(path) + 8
+            if size >= (8000 if os.name == 'nt' else 65536):
                 self.git('clean','-fx','--',*batch); batch = []; size = 0
         if batch: self.git('clean','-fx','--',*batch)
         if state['return_revision']:
@@ -322,23 +348,17 @@ class History:
             require(isinstance(msg,str) and msg.strip() and len(msg)<=8192,'A commit message is required')
             reason=args.get('reason',''); require(isinstance(reason,str) and len(reason)<=8192,'Invalid reason')
             return msg.strip()+('\n\n'+reason.strip() if reason.strip() else '')
-        # Lock the directory inode, not a worktree file, including initial creation.
-        fd=os.open(self.root,os.O_RDONLY | os.O_DIRECTORY)
-        with contextlib.ExitStack() as stack:
-            stack.callback(os.close,fd);fcntl.flock(fd,fcntl.LOCK_EX)
+        with project_lock(self.root):
             if action in ('status','overview') and not os.path.lexists(self.meta): return dict(initialized=False,dirty=False)
             if action=='init': self.init(message('Initial snapshot')); return self.state()
             if action=='delete_history':
                 require(args.get('confirm') is True, 'Deleting all version history requires explicit confirmation')
                 # Refuse mounted storage (including same-device bind mounts) before walking it.
                 # Linux mountinfo encodes special bytes using backslash and three octal digits.
-                meta = os.fsencode(self.meta)
-                for line in Path('/proc/self/mountinfo').read_bytes().splitlines():
-                    mount = re.sub(rb'\\([0-7]{3})', lambda m: bytes([int(m[1], 8)]), line.split()[4])
-                    require(mount != meta and not mount.startswith(meta+b'/'), 'Mounted Git metadata is not supported')
+                require(not has_mounts(self.meta), 'Mounted Git metadata is not supported')
                 self.guard()
                 # Never switch, reset, clean, stage or even refresh the working tree.
-                shutil.rmtree(self.meta)
+                remove_metadata(self.meta)
                 return dict(initialized=False, dirty=False)
             self.guard(); s=self.state()
             if action=='status': return s

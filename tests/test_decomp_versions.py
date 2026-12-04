@@ -7,6 +7,7 @@ import unittest
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'src/engine'))
 from decomp_versions import History, VersionError
+from rom_links import create_link
 
 
 class LocalHistory(unittest.TestCase):
@@ -38,9 +39,14 @@ class LocalHistory(unittest.TestCase):
         self.h.marker.unlink()
         with self.assertRaises(VersionError): self.act('delete_history',confirm=True)
         self.assertEqual((meta/'HEAD').read_bytes(),head)
-        other=self.root.parent/'external-repo'; meta.rename(other); meta.symlink_to(other)
+        other=self.root.parent/'external-repo'; meta.rename(other)
+        if os.name == 'nt':
+            import _winapi
+            _winapi.CreateJunction(str(other), str(meta))
+        else:
+            meta.symlink_to(other)
         with self.assertRaises(VersionError): self.act('delete_history',confirm=True)
-        self.assertTrue(meta.is_symlink()); self.assertEqual((other/'HEAD').read_bytes(),head)
+        self.assertEqual(meta.resolve(), other); self.assertEqual((other/'HEAD').read_bytes(),head)
 
     def check_delete_preserves_tree(self, preview, dirty):
         self.f.chmod(0o755); initial=self.act('init')['head']
@@ -49,7 +55,7 @@ class LocalHistory(unittest.TestCase):
         if preview: self.act('preview',revision=initial)
         if dirty: self.f.write_bytes(b'changed\0\xff'); (self.root/'untracked').write_text('keep')
         (self.root/'empty').mkdir(); outside=self.root.parent/'untouched'; outside.write_text('external')
-        (self.root/'linked').symlink_to(outside)
+        create_link(str(outside), self.root/'linked')
         def snapshot():
             result={}
             for p in self.root.iterdir():

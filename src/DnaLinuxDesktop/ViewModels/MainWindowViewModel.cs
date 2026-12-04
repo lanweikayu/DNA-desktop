@@ -59,7 +59,7 @@ public partial class MainWindowViewModel : ObservableObject
             HomeVm.ProjectsRootChanged();
         };
 
-        Terminal.Info("DNA-desktop-linux 就绪");
+        Terminal.Info($"{AppPaths.ProductName} 就绪");
     }
 
     private WorkspaceViewModel CreateWorkspace() => new(() =>

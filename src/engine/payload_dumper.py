@@ -24,11 +24,18 @@ PAYLOAD_MAGIC = b"CrAU"
 
 def _decompress_zstd(data: bytes) -> bytes:
     try:
+        from compression import zstd as builtin_zstd
+    except ImportError:
+        pass
+    else:
+        return builtin_zstd.decompress(data)
+    try:
         import zstd
         return zstd.decompress(data)
-    except Exception:
+    except ImportError:
         import subprocess
-        proc = subprocess.run(["zstd", "-d", "-c"], input=data, capture_output=True, check=True)
+        from dna_cli import resolve_tool
+        proc = subprocess.run([resolve_tool("zstd"), "-d", "-c"], input=data, capture_output=True, check=True)
         return proc.stdout
 
 

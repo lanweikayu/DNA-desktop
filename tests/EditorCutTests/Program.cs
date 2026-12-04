@@ -6,8 +6,14 @@ using DnaLinuxDesktop;
 using DnaLinuxDesktop.ViewModels;
 using DnaLinuxDesktop.Views;
 
+internal static class Program
+{
+[STAThread]
+static int Main(string[] args)
+{
 AppBuilder.Configure<CutTestApp>()
-    .UsePlatformDetect()
+    .UseWin32()
+    .UseSkia()
     .SetupWithoutStarting();
 
 using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(60));
@@ -33,6 +39,7 @@ Dispatcher.UIThread.Post(async () =>
 Dispatcher.UIThread.MainLoop(stop.Token);
 if (!completed) Console.Error.WriteLine("FAIL: desktop test timed out");
 return completed && errors == 0 ? 0 : 1;
+}
 
 static async Task CheckCut(bool useMenu)
 {
@@ -117,6 +124,8 @@ static void Shortcut(TextBox editor, Key key)
     editor.RaiseEvent(new KeyEventArgs { RoutedEvent = InputElement.KeyDownEvent,
         Key = key, KeyModifiers = KeyModifiers.Control });
     Dispatcher.UIThread.RunJobs();
+}
+
 }
 
 // Load the actual app resources, without initializing user settings or the main window.

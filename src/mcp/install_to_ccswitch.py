@@ -1,28 +1,29 @@
 #!/usr/bin/env python3
 """
-Register DNA-desktop-linux MCP server into CC Switch (~/.cc-switch/cc-switch.db).
+Register the DNA MCP server into CC Switch (~/.cc-switch/cc-switch.db).
 Safely backs up cc-switch.db before updating and verifies SQLite integrity.
 """
 import argparse
 import datetime
 import json
 import os
-import shutil
+from pathlib import Path
 import sqlite3
 import sys
 
 DEFAULT_DB = os.path.expanduser("~/.cc-switch/cc-switch.db")
-DEFAULT_COMMAND = "/usr/local/bin/dna-mcp"
+APP_DIR = Path(__file__).resolve().parents[1]
+DEFAULT_COMMAND = str(APP_DIR / "python" / "python.exe") if os.name == "nt" else "/usr/local/bin/dna-mcp"
 DEFAULT_ID = "DNA"
 LEGACY_IDS = ("dna-linux-desktop", "dna-desktop-linux")
 DEFAULT_NAME = "DNA"
 DEFAULT_DESC = (
     "Android ROM unpack, repack, Super/Payload/BR/DAT/ZSTD conversion, "
-    "sandboxed ~/DNA file & archive tools, and plugin runner for DNA-desktop-linux"
+    "sandboxed project file & archive tools, and plugin runner for DNA Desktop"
 )
-DEFAULT_HOMEPAGE = "https://github.com/lanweikayu/DNA-desktop-linux"
-DEFAULT_DOCS = "https://github.com/lanweikayu/DNA-desktop-linux/blob/main/docs/MCP_GUIDE.md"
-DEFAULT_TAGS = ["android", "rom", "dna-desktop-linux", "unpack", "repack"]
+DEFAULT_HOMEPAGE = "https://github.com/lanweikayu/DNA-desktop"
+DEFAULT_DOCS = DEFAULT_HOMEPAGE + ("/blob/windows/" if os.name == "nt" else "/blob/linux/") + "docs/MCP_GUIDE.md"
+DEFAULT_TAGS = ["android", "rom", "dna-desktop", "unpack", "repack"]
 
 
 def install_to_ccswitch(
@@ -37,9 +38,9 @@ def install_to_ccswitch(
     # Create WAL-safe online SQLite backup before writing
     backup_dir = os.path.join(os.path.dirname(db_path), "backups")
     os.makedirs(backup_dir, exist_ok=True)
-    ts = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
+    ts = datetime.datetime.now().strftime("%Y%m%d_%H%M%S_%f")
     backup_path = os.path.join(backup_dir, f"cc-switch.db.before-dna-mcp-{ts}.bak")
-    src_con = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True, timeout=15.0)
+    src_con = sqlite3.connect(Path(db_path).resolve().as_uri() + "?mode=ro", uri=True, timeout=15.0)
     dst_con = sqlite3.connect(backup_path)
     try:
         src_con.backup(dst_con)
@@ -51,7 +52,8 @@ def install_to_ccswitch(
     server_config = {
         "type": "stdio",
         "command": command,
-        "args": [],
+        "args": (["-B", "-s", "-X", "utf8", "-u", str(APP_DIR / "mcp" / "dna_mcp_server.py")]
+                 if os.name == "nt" and command == DEFAULT_COMMAND else []),
     }
 
     con = sqlite3.connect(db_path, timeout=15.0)
@@ -115,7 +117,7 @@ def install_to_ccswitch(
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Install DNA-desktop-linux MCP into CC Switch")
+    parser = argparse.ArgumentParser(description="Install DNA Desktop MCP into CC Switch")
     parser.add_argument("--db", default=DEFAULT_DB, help="Path to cc-switch.db")
     parser.add_argument("--command", default=DEFAULT_COMMAND, help="Path to dna-mcp executable")
     parser.add_argument(

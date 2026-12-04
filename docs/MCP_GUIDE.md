@@ -1,47 +1,42 @@
-# DNA-desktop-linux MCP Server 使用文档
+# DNA Desktop · Windows MCP 接入指南
 
-**DNA-desktop-linux** 内置零外部依赖的 **Model Context Protocol (MCP)** `stdio` 服务（JSON-RPC 2.0），供 **CC Switch**、Codex、Claude Code、Antigravity、OpenCode、Gemini CLI 等 AI 编程代理直接调用 ROM 工程管理、解包、打包、格式转换、沙箱文件/配置编辑、压缩包检查与插件执行能力。
+桌面程序和 MCP 使用相同的工程目录、镜像工具、插件和本地历史。安装版在 `%ProgramFiles%\DNA Desktop` 部署运行时，便携版位于 ZIP 解压目录。
 
----
+## 1. 启动与注册
 
-## 1. 安装与启动命令
+配置支持 stdio 的客户端时，将 `command` 设为随程序分发的 `python.exe`，分开传入每个参数。有空格的路径直接写入 JSON 字符串。下面使用默认安装位置，便携版请改为解压后的绝对路径。
 
-安装 `DNA-desktop-linux-install.deb` 后会自动部署：
-- MCP 服务主程序：`/usr/local/DNA/mcp/dna_mcp_server.py`
-- 全局 `stdio` 启动器：`/usr/local/bin/dna-mcp`
-- CC Switch 一键安装脚本：`/usr/local/DNA/mcp/install_to_ccswitch.py`
-
-### 通用 MCP 客户端配置 (`stdio`)
 ```json
 {
   "mcpServers": {
     "DNA": {
       "type": "stdio",
-      "command": "/usr/local/bin/dna-mcp",
-      "args": []
+      "command": "C:\\Program Files\\DNA Desktop\\python\\python.exe",
+      "args": ["-B", "-s", "-X", "utf8", "-u", "C:\\Program Files\\DNA Desktop\\mcp\\dna_mcp_server.py"]
     }
   }
 }
 ```
 
-### 一键注册到 CC Switch
-```bash
-python3 /usr/local/DNA/mcp/install_to_ccswitch.py --apps codex,agy,opencode,dsh
-```
-脚本会自动先备份 `~/.cc-switch/cc-switch.db` 至 `~/.cc-switch/backups/`，注册 `DNA`（单一旧注册项会改名为 `DNA`；存在多个同名候选时停止，不覆盖现有配置）并校验数据库完整性；打开/刷新 CC Switch 的 MCP 管理页面即可自由切换各客户端开关。
+也可在 PowerShell 用 `dna-mcp.cmd` 启动相同的服务。它会等待客户端通过标准输入发来 JSON-RPC 请求。将服务注册到已运行过的 CC Switch 时执行以下命令。
 
----
+```powershell
+$app = Join-Path $env:ProgramFiles 'DNA Desktop'
+& "$app\python\python.exe" -X utf8 "$app\mcp\install_to_ccswitch.py" --apps codex,agy,opencode,dsh
+```
+
+注册脚本会先在线备份 `%USERPROFILE%\.cc-switch\cc-switch.db` 至相邻的 `backups`，然后注册 `DNA` 并校验数据库。使用自定义数据库时传 `--db`。如有多个旧注册项，请先在 CC Switch 中确认要保留的项。
 
 ## 2. 提供的 MCP 工具一览（27 个）
 
 ### 工程与设置
 | 工具名 | 功能说明 |
 |---|---|
-| `dna_list_projects` | 列出 `~/DNA` 下全部 `DNA_*` 工程及 `input`/`decomp`/`out` 文件数量 |
-| `dna_create_project` | 新建 `~/DNA/DNA_<名称>` 工程（防重名，自动创建 `input`/`decomp/config`/`out`） |
-| `dna_delete_project` | 删除指定工程（强制要求 `confirm=true` 且严格限定于 `~/DNA/DNA_*`） |
+| `dna_list_projects` | 列出 `%USERPROFILE%/DNA` 下全部 `DNA_*` 工程及 `input`/`decomp`/`out` 文件数量 |
+| `dna_create_project` | 新建 `%USERPROFILE%/DNA/DNA_<名称>` 工程（防重名，自动创建 `input`/`decomp/config`/`out`） |
+| `dna_delete_project` | 删除指定工程（强制要求 `confirm=true` 且严格限定于 `%USERPROFILE%/DNA/DNA_*`） |
 | `dna_scan_project` | 扫描工程候选文件（`dir`/`img`/`logical_in`/`logical_out`/`simg_in`/`simg_out`/`super`/`br`/`dat`/`zst_img`/`out_zst_img`/`split_sparse`） |
-| `dna_get_settings` | 读取 `~/.DNA/settings.json` 配置 |
+| `dna_get_settings` | 读取 `%USERPROFILE%/.DNA/settings.json` 配置 |
 | `dna_update_settings` | 更新配置（含 `Ext4SparePercent` 1%–10%、压缩默认参数、Super 默认参数、`CreateTextBackup` 等） |
 
 ### 镜像检测与分解
@@ -67,27 +62,27 @@ python3 /usr/local/DNA/mcp/install_to_ccswitch.py --apps codex,agy,opencode,dsh
 ### 沙箱文件管理、压缩包与插件
 | 工具名 | 功能说明 |
 |---|---|
-| `dna_file_list` | 列出或递归通配符搜索 `~/DNA` 沙箱内的文件与目录 |
-| `dna_file_read_text` | 读取 `~/DNA` 内文本/配置文件（支持 `start_line`/`end_line` 行号切片与二进制防误读拦截） |
-| `dna_file_write_text` | 原子写入 `~/DNA` 内完整文本文件（拒绝覆盖软链接，默认遵循 `CreateTextBackup` 自动生成 `.bak`） |
-| `dna_file_edit_text` | 对 `~/DNA` 内文本文件执行精确查找替换（原子写回 + `.bak` 备份，适合修改 `.prop`/`.xml`/`.rc`） |
-| `dna_file_manage` | `~/DNA` 沙箱内文件操作：`mkdir` / `rename` / `copy` / `move` / `symlink` / `delete`（含同名冲突策略与 `confirm=true` 删除保护） |
-| `dna_archive_inspect` | 检查、读取或安全提取 `~/DNA` 内任意 ZIP/APK/JAR/APEX/TAR 压缩包（防 ZIP/TAR-Slip 与恶意软链接） |
-| `dna_list_plugins` | 列出 `~/.DNA/plugins/` 已安装插件 |
+| `dna_file_list` | 列出或递归通配符搜索 `%USERPROFILE%/DNA` 沙箱内的文件与目录 |
+| `dna_file_read_text` | 读取 `%USERPROFILE%/DNA` 内文本/配置文件（支持 `start_line`/`end_line` 行号切片与二进制防误读拦截） |
+| `dna_file_write_text` | 原子写入 `%USERPROFILE%/DNA` 内完整文本文件（拒绝覆盖软链接，默认遵循 `CreateTextBackup` 自动生成 `.bak`） |
+| `dna_file_edit_text` | 对 `%USERPROFILE%/DNA` 内文本文件执行精确查找替换（原子写回 + `.bak` 备份，适合修改 `.prop`/`.xml`/`.rc`） |
+| `dna_file_manage` | `%USERPROFILE%/DNA` 沙箱内文件操作：`mkdir` / `rename` / `copy` / `move` / `symlink` / `delete`（含同名冲突策略与 `confirm=true` 删除保护） |
+| `dna_archive_inspect` | 检查、读取或安全提取 `%USERPROFILE%/DNA` 内任意 ZIP/APK/JAR/APEX/TAR 压缩包（防 ZIP/TAR-Slip 与恶意软链接） |
+| `dna_list_plugins` | 列出 `%USERPROFILE%/.DNA/plugins/` 已安装插件 |
 | `dna_run_plugin` | 在指定工程上下文中执行插件并注入参数环境变量 |
 
 ---
 
 ## 3. MCP 资源（Resources）
-- `dna://settings` — 当前 `~/.DNA/settings.json`
-- `dna://projects` — 当前 `~/DNA` 工程列表
-- `dna://plugins` — 当前 `~/.DNA/plugins` 已安装插件列表
+- `dna://settings` — 当前 `%USERPROFILE%/.DNA/settings.json`
+- `dna://projects` — 当前 `%USERPROFILE%/DNA` 工程列表
+- `dna://plugins` — 当前 `%USERPROFILE%/.DNA/plugins` 已安装插件列表
 
 ### 插件执行约定
 
 `dna_run_plugin` 直接以 Python 3 运行入口文件：`plugin.json` 的 `entry` 默认为 `run.py`，可指定插件目录内不经过符号链接的相对 `.py` 路径。`interpreter` 可省略，若提供只能是 `python3`。无清单的 `main.py` 兼容旧版纯 Python 插件。旧版 `index.xml`、Shell 脚本和 `inline_command` 不会执行；请将逻辑迁移为 Python。仅可覆盖清单已声明的参数；参数通过环境变量传入，不会被当作命令解析。插件以当前账户权限运行，仅安装可信插件。
 
-工程沙箱以 GUI 设置中的工程目录为准（默认 `~/DNA`）；下文和示例中的 `~/DNA` 表示默认位置。选择新父目录后，后续 MCP 请求使用其 `DNA/` 子目录。配置文件仍固定保存在 `~/.DNA/`。
+工程沙箱以 GUI 设置中的工程目录为准（默认 `%USERPROFILE%/DNA`）；下文和示例中的 `%USERPROFILE%/DNA` 表示默认位置。选择新父目录后，后续 MCP 请求使用其 `DNA/` 子目录。配置文件仍固定保存在 `%USERPROFILE%/.DNA/`。
 
 ### `dna_decomp_versions`：本地解包目录版本管理
 

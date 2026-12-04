@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """
-DNA-desktop-linux Unified Core Engine CLI.
+DNA-desktop Unified Core Engine CLI.
 Implements all unpacking, repacking, super, payload, and conversion algorithms
-reverse-engineered from DNA-Android via IDA Pro, adapted to Linux x86_64 toolchains.
+reverse-engineered from DNA-Android via IDA Pro.
 
 IMPORTANT: Never redirects subprocess output to /dev/null or null so every tool's
 stdout and stderr stream live into the desktop terminal pane for diagnostics.
@@ -16,6 +16,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 from typing import List, Optional, Tuple
 
@@ -42,6 +43,10 @@ def get_tools_dir() -> str:
     env_dir = os.environ.get("DNA_TOOLS_DIR")
     if env_dir and os.path.isdir(env_dir):
         return env_dir
+    if os.name == "nt":
+        source_tools = Path(ENGINE_DIR).parent / "tools-windows"
+        if source_tools.is_dir():
+            return str(source_tools)
     candidate = os.path.abspath(os.path.join(ENGINE_DIR, "..", "tools"))
     if os.path.isdir(candidate):
         return candidate
@@ -52,7 +57,7 @@ def get_tools_dir() -> str:
 
 def resolve_tool(name: str) -> str:
     tools_dir = get_tools_dir()
-    local_bin = os.path.join(tools_dir, name)
+    local_bin = os.path.join(tools_dir, name + ".exe" if os.name == "nt" else name)
     if os.path.isfile(local_bin) and os.access(local_bin, os.X_OK):
         return local_bin
     sys_bin = shutil.which(name)
@@ -65,7 +70,12 @@ def run_cmd(cmd: List[str], cwd: Optional[str] = None, check: bool = True) -> in
     """Execute a subprocess and stream all stdout/stderr live (NEVER > /dev/null)."""
     env = os.environ.copy()
     tools_dir = get_tools_dir()
-    env["PATH"] = f"{tools_dir}:{env.get('PATH', '')}"
+    env["PATH"] = tools_dir + os.pathsep + env.get("PATH", "")
+    if os.name == "nt":
+        env["LC_ALL"] = "C.UTF-8"
+        # Cygwin ports consume POSIX-style separators; mount points such as
+        # /system and option values such as --image need their original syntax.
+        cmd = [cmd[0], *(arg.replace("\\", "/") for arg in cmd[1:])]
     print(f"$ {' '.join(cmd)}", flush=True)
     proc = subprocess.Popen(
         cmd,
@@ -178,7 +188,7 @@ def _check_partition_label(label: str) -> None:
 def _check_partition_tree(path: str) -> None:
     """Fail before overwriting output or deleting a nested repository. Never stage a copy."""
     _reject_git_path(path)
-    if os.path.islink(path):
+    if os.path.islink(path) or (os.name == "nt" and os.path.isjunction(path)):
         raise ValueError(f"分区根目录不能是符号链接: {path}")
     if not os.path.isdir(path):
         return
@@ -190,6 +200,8 @@ def _check_partition_tree(path: str) -> None:
         for name in dirs + files:
             if name.casefold() == ".git":
                 raise ValueError(f"分区含有受保护的 Git 元数据: {os.path.join(root, name)}")
+        if os.name == "nt" and any(os.path.isjunction(os.path.join(root, name)) for name in dirs):
+            raise ValueError(f"分区含有 Windows 目录联接: {root}")
 
 
 def get_project_dirs(project_dir: str) -> Tuple[str, str, str, str]:
@@ -201,6 +213,8 @@ def get_project_dirs(project_dir: str) -> Tuple[str, str, str, str]:
     config_dir = os.path.join(decomp_dir, "config")
     for d in (input_dir, decomp_dir, out_dir, config_dir):
         _reject_git_path(d)
+        if os.name == "nt" and (os.path.islink(d) or os.path.isjunction(d)):
+            raise ValueError(f"工程目录不能是符号链接或目录联接: {d}")
         os.makedirs(d, exist_ok=True)
     return input_dir, decomp_dir, out_dir, config_dir
 
@@ -247,7 +261,7 @@ def _clean_previous_decomp(decomp_dir: str, cfg_dir: str, label: str) -> None:
     if os.path.lexists(target_dir):
         print(f"> 清理旧分解目录: {target_dir}", flush=True)
         _safe_rmtree(target_dir)
-    for suffix in ("_fs_config", "_file_contexts", "_info", "_fs_options", "_space_size"):
+    for suffix in ("_fs_config", "_file_contexts", "_info", "_fs_options", "_space_size", "_ramdisk.json"):
         cfg_file = os.path.join(cfg_dir, f"{label}{suffix}")
         if os.path.lexists(cfg_file):
             try:
@@ -272,6 +286,57 @@ def _normalize_extracted_configs(decomp_dir: str, label: str, img_size: int) -> 
             fspatch_mod.fspatch(part_dir, fs_cfg)
         if not os.path.isfile(file_ctx):
             fspatch_mod.filepatch(part_dir, file_ctx)
+
+
+def _extract_f2fs_windows(image, decomp, label):
+    from rom_links import create_link
+
+    # The MinGW extractor's argv is locale-dependent. Give it ASCII names
+    # relative to its Unicode working directory, including when the image lives
+    # on a different drive. A hard link avoids copying multi-gigabyte images.
+    with tempfile.TemporaryDirectory(prefix=".dna-f2fs-", dir=decomp) as scratch:
+        work = Path(scratch)
+        try:
+            os.link(image, work / "source.img")
+        except OSError:
+            shutil.copyfile(image, work / "source.img")
+        run_cmd([resolve_tool("f2fs_extract"), "-M", "metadata", "source.img", "tree"], cwd=scratch)
+        meta = work / "metadata"
+        tree = work / "tree"
+        for line in (meta / "f2fs_special.txt").read_text(encoding="utf-8").splitlines():
+            if not line or line.startswith("#"):
+                continue
+            name, *attributes = line.split("\t")
+            for item in attributes:
+                if not item.startswith("symlink:target="):
+                    continue
+                relative = name.lstrip("/")
+                parts = relative.split("/")
+                if any(p in ("", ".", "..") or p.casefold() == ".git" or os.path.isreserved(p) for p in parts):
+                    raise ValueError(f"Invalid F2FS link name: {name}")
+                link = tree.joinpath(*parts)
+                if not link.parent.resolve().is_relative_to(tree.resolve()):
+                    raise ValueError(f"Invalid F2FS link directory: {name}")
+                if os.path.lexists(link):
+                    link.unlink()
+                create_link(item[len("symlink:target="):], link)
+        config = Path(decomp) / "config"
+        for source, suffix in (("fs_config.txt", "fs_config"), ("file_contexts.txt", "file_contexts")):
+            records = []
+            for line in (meta / source).read_text(encoding="utf-8").splitlines():
+                if not line.strip() or line.startswith("#"):
+                    continue
+                key, rest = line.split(maxsplit=1)
+                if suffix == "fs_config":
+                    if key == "/":
+                        records.append("/ " + rest)
+                    key = "/".join(filter(None, (label, key.strip("/"))))
+                else:
+                    key = "/" + label + ("/" + key.lstrip("/") if key != "/" else "")
+                records.append(f"{key} {rest}")
+            imgextractor.appendf("\n".join(records), str(config / f"{label}_{suffix}"))
+        tree.rename(Path(decomp) / label)
+        fspatch_mod.fspatch(str(Path(decomp) / label), str(config / f"{label}_fs_config"))
 
 
 def extract_img_file(img_path: str, project_dir: str, delete_src: bool = False) -> None:
@@ -323,7 +388,10 @@ def extract_img_file(img_path: str, project_dir: str, delete_src: bool = False) 
     elif img_type == "f2fs":
         print(f"> 开始分解: {label}.img <f2fs>", flush=True)
         _clean_previous_decomp(decomp_dir, cfg_dir, label)
-        run_cmd([resolve_tool("extract.f2fs"), "-o", decomp_dir, img_path])
+        if os.name == "nt":
+            _extract_f2fs_windows(img_path, decomp_dir, label)
+        else:
+            run_cmd([resolve_tool("extract.f2fs"), "-o", decomp_dir, img_path])
         _normalize_extracted_configs(decomp_dir, label, img_size)
         file_ctx = os.path.join(cfg_dir, f"{label}_file_contexts")
         if os.path.isdir(target_dir) and os.path.isfile(file_ctx):
@@ -355,11 +423,15 @@ def extract_img_file(img_path: str, project_dir: str, delete_src: bool = False) 
 
             ramdisk_dir = os.path.join(target_dir, "ramdisk")
             os.makedirs(ramdisk_dir, exist_ok=True)
-            cpio_bin = resolve_tool("cpio")
-            run_cmd([cpio_bin, "-d", "-F", "../ramdisk.cpio", "-i"], cwd=ramdisk_dir, check=False)
-            backup_dir = os.path.join(ramdisk_dir, ".backup")
-            if os.path.isdir(backup_dir):
-                run_cmd(["chmod", "-R", "+rw", backup_dir], check=False)
+            if os.name == "nt":
+                import ramdisk_newc
+                metadata = ramdisk_newc.extract(Path(ramdisk_cpio), Path(ramdisk_dir))
+                (Path(cfg_dir) / f"{label}_ramdisk.json").write_text(json.dumps(metadata), encoding="utf-8")
+            else:
+                run_cmd([resolve_tool("cpio"), "-d", "-F", "../ramdisk.cpio", "-i"], cwd=ramdisk_dir)
+                backup_dir = os.path.join(ramdisk_dir, ".backup")
+                if os.path.isdir(backup_dir):
+                    run_cmd(["chmod", "-R", "+rw", backup_dir], check=False)
 
         imgextractor.appendf(f"kernel\n{ramdisk_type}", info_file)
         print(f"> 分解完成: {target_dir}", flush=True)
@@ -438,9 +510,17 @@ def _pack_kernel(source_dir: str, project_dir: str, out_dir: str, label: str, ra
         cpio_bin = resolve_tool("cpio")
         # Exact DNA-Android command: find | sed 1d | cpio -H newc -R 0:0 -o -F ../ramdisk-new.cpio
         cmd = f"find . | sed '1d' | sed 's|^\\./||' | \"{cpio_bin}\" -H newc -R 0:0 -o -F ../ramdisk-new.cpio"
-        run_cmd(["bash", "-c", cmd], cwd=ramdisk_dir)
         new_cpio = os.path.join(source_dir, "ramdisk-new.cpio")
         orig_cpio = os.path.join(source_dir, "ramdisk.cpio")
+        if os.name == "nt":
+            import ramdisk_newc
+            saved = Path(project_dir) / "decomp/config" / f"{label}_ramdisk.json"
+            metadata = json.loads(saved.read_text(encoding="utf-8")) if saved.is_file() else {}
+            if not metadata and os.path.isfile(orig_cpio) and gettype_mod.decompres(orig_cpio) == "raw":
+                metadata = ramdisk_newc.read_metadata(Path(orig_cpio))
+            ramdisk_newc.pack(Path(ramdisk_dir), metadata, Path(new_cpio))
+        else:
+            run_cmd(["bash", "-c", cmd], cwd=ramdisk_dir)
         if os.path.isfile(new_cpio):
             if ramdisk_type and ramdisk_type != "raw":
                 run_cmd([resolve_tool("magiskboot"), f"compress={ramdisk_type}", "ramdisk-new.cpio"], cwd=source_dir)
@@ -642,7 +722,8 @@ def repack_directory(
         f2size = max(get_dir_size(source_dir, spare_percent=spare_percent, inode_count=inode_count) + 18489344, 67108864)
         # Align to 4096
         f2size = math.ceil(f2size / 4096) * 4096
-        run_cmd(["truncate", "-s", str(f2size), out_img])
+        with open(out_img, "wb") as image:
+            image.truncate(f2size)
         mkf2fs_cmd = [
             resolve_tool("mkfs.f2fs"),
             "-f",
@@ -1086,7 +1167,7 @@ def command_scan(project_dir: str, kind: str) -> None:
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(prog="dna_cli", description="DNA-desktop-linux Core Engine")
+    parser = argparse.ArgumentParser(prog="dna_cli", description="DNA-desktop Core Engine")
     sub = parser.add_subparsers(dest="cmd", required=True)
 
     p_gt = sub.add_parser("gettype")

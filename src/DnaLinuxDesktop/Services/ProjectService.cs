@@ -13,7 +13,7 @@ public class ProjectService
         foreach (var dir in Directory.GetDirectories(AppPaths.ProjectsRootDir).OrderBy(Path.GetFileName))
         {
             var name = Path.GetFileName(dir);
-            if (!name.StartsWith("DNA_", StringComparison.Ordinal))
+            if (!name.StartsWith("DNA_", StringComparison.Ordinal) || new DirectoryInfo(dir).LinkTarget != null)
                 continue;
             int count = 0;
             try
@@ -40,7 +40,7 @@ public class ProjectService
         if (string.IsNullOrWhiteSpace(trimmed))
             return (false, "工程名称不能为空！", null);
 
-        if (trimmed.Contains('/') || trimmed.Contains('\\') || trimmed.Contains("..") || trimmed.Contains('\0'))
+        if (!AppPaths.IsValidName(trimmed) || trimmed.Contains(".."))
             return (false, "工程名称包含非法路径字符！", null);
 
         // User prompt: 项目将命名为“DNA_'你所输入的名称'”，不允许重名
@@ -73,10 +73,10 @@ public class ProjectService
         var rootFull = Path.GetFullPath(AppPaths.ProjectsRootDir).TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
         foreach (var name in projectNames)
         {
-            if (string.IsNullOrWhiteSpace(name) || !name.StartsWith("DNA_", StringComparison.Ordinal))
+            if (!AppPaths.IsValidName(name) || !name.StartsWith("DNA_", StringComparison.Ordinal))
                 continue;
             var target = Path.GetFullPath(Path.Combine(AppPaths.ProjectsRootDir, name));
-            if (!target.StartsWith(rootFull, StringComparison.Ordinal))
+            if (!target.StartsWith(rootFull, AppPaths.PathComparison))
                 continue;
             if (Directory.Exists(target))
             {
@@ -103,7 +103,7 @@ public class ProjectService
             var attr = File.GetAttributes(entry);
             if ((attr & FileAttributes.ReparsePoint) != 0)
             {
-                if (Directory.Exists(entry))
+                if ((attr & FileAttributes.Directory) != 0)
                     Directory.Delete(entry, false);
                 else
                     File.Delete(entry);

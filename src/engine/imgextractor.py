@@ -14,6 +14,7 @@ import struct
 from typing import List
 
 import ext4
+from rom_links import create_link
 
 ESCAPE_CHARS = r"\^$.|?*+(){}[]"
 
@@ -111,6 +112,9 @@ class Extractor:
             for entry_name, entry_inode_idx, entry_type in root_inode.open_dir():
                 if entry_name in (".", "..") or entry_name.endswith(" (2)"):
                     continue
+                if (os.path.basename(entry_name) != entry_name or
+                        (os.name == "nt" and os.path.isreserved(entry_name))):
+                    raise ValueError(f"文件系统无法表示镜像内的名称: {entry_name!r}")
                 extracted_count += 1
                 if extracted_count % 500 == 0:
                     print(f"> 已提取 {extracted_count} 项...", flush=True)
@@ -138,6 +142,8 @@ class Extractor:
 
                 rel_fs_path = f"{part_name}{entry_inode_path}"
                 escaped_ctx_path = _escape_regex_path(f"/{part_name}{entry_inode_path}")
+                if os.name == "nt" and os.path.lexists(os.path.join(extract_root, entry_inode_path.lstrip("/"))):
+                    raise ValueError(f"文件系统中的名称发生冲突: {entry_inode_path}")
 
                 if entry_inode.is_dir:
                     dir_target = os.path.join(extract_root, entry_inode_path.lstrip("/"))
@@ -161,10 +167,7 @@ class Extractor:
                     os.makedirs(os.path.dirname(link_path), exist_ok=True)
                     if os.path.lexists(link_path):
                         os.remove(link_path)
-                    try:
-                        os.symlink(link_target_str, link_path)
-                    except OSError:
-                        pass
+                    create_link(link_target_str, link_path)
                     self.fsconfig.append(f"{rel_fs_path} {uid} {gid} {mode}{cap} {link_target_str}")
                     if con:
                         self.context.append(f"{escaped_ctx_path} {con}")

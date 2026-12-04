@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Exercise packaged version management without installing it or using the invoking user's HOME.
 
-Pass a .deb, a staging root containing usr/local/DNA, or / for an installed copy.
+Pass a Windows distribution folder, a .deb, a staging root containing usr/local/DNA, or / on Linux.
 Only tiny synthetic files are used; no image is loaded or modified.
 """
 import argparse
@@ -27,7 +27,8 @@ def run(target, temp):
     if target.is_file():
         root = temp / 'stage'
         subprocess.run(['dpkg-deb', '-x', target, root], check=True, timeout=120)
-    app = root / 'usr/local/DNA'
+    app = root if os.name == 'nt' else root / 'usr/local/DNA'
+    python = app / 'python/python.exe' if os.name == 'nt' else sys.executable
     engine = app / 'engine/decomp_versions.py'
     server = app / 'mcp/dna_mcp_server.py'
     for file in [engine, server, app / 'engine/dna_cli.py']:
@@ -41,10 +42,14 @@ def run(target, temp):
     env = {'PATH': os.defpath, 'HOME': str(home), 'LC_ALL': 'C.UTF-8',
            'DNA_ENGINE': str(app / 'engine/dna_cli.py'), 'DNA_TOOLS_DIR': str(app / 'tools'),
            'PYTHONDONTWRITEBYTECODE': '1', 'PYTHONNOUSERSITE': '1', 'GIT_CONFIG_NOSYSTEM': '1'}
+    if os.name == 'nt':
+        env.update({k: os.environ[k] for k in ('SystemRoot', 'ComSpec', 'TMP', 'TEMP') if k in os.environ})
+        env.update(USERPROFILE=str(home), LOCALAPPDATA=str(home / 'AppData/Local'),
+                   APPDATA=str(home / 'AppData/Roaming'), PYTHONUTF8='1')
 
     def cli(action, **args):
-        proc = subprocess.run([sys.executable, engine, tree, action], input=json.dumps(args),
-                              env=env, cwd=home, capture_output=True, text=True, timeout=20)
+        proc = subprocess.run([python, engine, tree, action], input=json.dumps(args),
+                              env=env, cwd=home, capture_output=True, encoding='utf-8', timeout=20)
         assert proc.returncode == 0, (action, proc.stdout, proc.stderr)
         result = json.loads(proc.stdout)
         assert result['ok'], (action, result)
@@ -56,8 +61,8 @@ def run(target, temp):
             'protocolVersion': '2025-03-26', 'capabilities': {}, 'clientInfo': {'name': 'acceptance', 'version': '1'}}),
             dict(jsonrpc='2.0', method='notifications/initialized'),
             dict(jsonrpc='2.0', id=2, method=method, params=params)]
-        proc = subprocess.run([sys.executable, '-u', server], input=''.join(json.dumps(m)+'\n' for m in messages),
-                              env=env, cwd=home, capture_output=True, text=True, timeout=30, check=True)
+        proc = subprocess.run([python, '-u', server], input=''.join(json.dumps(m)+'\n' for m in messages),
+                              env=env, cwd=home, capture_output=True, encoding='utf-8', timeout=30, check=True)
         answers = {r['id']: r for r in map(json.loads, proc.stdout.splitlines())}
         assert 'result' in answers[1] and 'result' in answers[2], answers
         return answers[2]['result']
@@ -150,7 +155,7 @@ def run(target, temp):
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('target', type=Path, help='.deb, staging root, or / for the installed package')
+    parser.add_argument('target', type=Path, help='Windows distribution directory, .deb, or Linux staging root')
     args = parser.parse_args()
     with tempfile.TemporaryDirectory(prefix='dna-version-acceptance-') as temp:
         run(args.target.resolve(), Path(temp))

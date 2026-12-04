@@ -6,6 +6,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'src/engine'))
 from decomp_versions import History, VersionError
+from rom_links import create_link
 
 
 class Navigation(unittest.TestCase):
@@ -78,7 +79,7 @@ class Navigation(unittest.TestCase):
             external = self.root.parent / 'outside'
             external.write_text('do not touch')
             link = self.root / 'link'
-            link.symlink_to(external)
+            create_link(str(external), link)
             ignored = self.root / 'keep.cache'
             ignored.write_text('keep')
             for args in ({}, {'confirm': 1}, {'confirm': 'true'}):
@@ -90,7 +91,7 @@ class Navigation(unittest.TestCase):
             h = History(self.root)
             self.assertEqual(h.git('rev-parse','HEAD^{tree}'),h.git('rev-parse',self.tip+'^{tree}'))
             self.assertEqual(self.file.read_text(), 'three')
-            self.assertFalse(link.is_symlink())
+            self.assertFalse(link.exists() or link.is_symlink())
             self.assertEqual(external.read_text(), 'do not touch')
             self.assertFalse(ignored.exists())
             self.assertFalse(self.act('status')['dirty'])

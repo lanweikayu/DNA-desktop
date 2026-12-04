@@ -10,7 +10,8 @@ internal sealed class Program
 
     public static AppBuilder BuildAvaloniaApp()
         => AppBuilder.Configure<App>()
-            .UsePlatformDetect()
+            .UseWin32()
+            .UseSkia()
             .WithInterFont()
             .LogToTrace();
 }

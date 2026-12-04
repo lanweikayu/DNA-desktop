@@ -11,13 +11,12 @@ public class DecompVersionService(string decompPath)
     public async Task<VersionResult> RunAsync(string action, object? arguments = null)
     {
         var script = AppPaths.FindEngineScript("decomp_versions.py");
-        var info = new ProcessStartInfo("python3") {
-            UseShellExecute = false, RedirectStandardInput = true, RedirectStandardOutput = true,
-            RedirectStandardError = true, StandardOutputEncoding = Encoding.UTF8, StandardErrorEncoding = Encoding.UTF8
-        };
-        foreach (var part in new[] { script, Path.GetFullPath(decompPath), action }) info.ArgumentList.Add(part);
-        info.Environment["PYTHONIOENCODING"] = "utf-8";
-        using var process = Process.Start(info) ?? throw new IOException("python3");
+        var info = AppPaths.PythonProcess(script);
+        info.RedirectStandardInput = true;
+        info.StandardInputEncoding = new UTF8Encoding(false);
+        info.ArgumentList.Add(Path.GetFullPath(decompPath));
+        info.ArgumentList.Add(action);
+        using var process = Process.Start(info) ?? throw new IOException(info.FileName);
         var stdout = process.StandardOutput.ReadToEndAsync();
         var stderr = process.StandardError.ReadToEndAsync();
         await process.StandardInput.WriteAsync(JsonSerializer.Serialize(arguments ?? new { }, Json)).ConfigureAwait(false);

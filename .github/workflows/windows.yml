@@ -1,0 +1,32 @@
+name: Windows parity
+on:
+  push:
+    branches: [windows]
+  pull_request:
+    branches: [windows]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  package-and-test:
+    runs-on: windows-2022
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Check Linux baseline
+        run: git merge-base --is-ancestor origin/linux HEAD
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - name: Build native installer and portable ZIP
+        run: ./packaging/build_windows.ps1
+      - name: Verify packaged engine, desktop and MCP
+        run: ./tests/test_windows.ps1
+      - uses: actions/upload-artifact@v4
+        with:
+          name: DNA-desktop-windows-x64
+          path: artifacts/*

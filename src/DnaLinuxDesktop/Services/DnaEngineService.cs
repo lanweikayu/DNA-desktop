@@ -1,5 +1,4 @@
 using System.Diagnostics;
-using System.Text;
 using System.Text.Json;
 using DnaLinuxDesktop.Models;
 
@@ -16,25 +15,10 @@ public class DnaEngineService
 
     private ProcessStartInfo BuildPsi(IReadOnlyList<string> args)
     {
-        var psi = new ProcessStartInfo
-        {
-            FileName = "python3",
-            RedirectStandardOutput = true,
-            RedirectStandardError = true,
-            UseShellExecute = false,
-            CreateNoWindow = true,
-            StandardOutputEncoding = Encoding.UTF8,
-            StandardErrorEncoding = Encoding.UTF8
-        };
-        psi.ArgumentList.Add("-u");
-        psi.ArgumentList.Add(AppPaths.EngineScriptPath);
+        var psi = AppPaths.PythonProcess(AppPaths.EngineScriptPath);
         foreach (var a in args)
             psi.ArgumentList.Add(a);
 
-        psi.Environment["PYTHONUNBUFFERED"] = "1";
-        psi.Environment["DNA_TOOLS_DIR"] = AppPaths.ToolsDir;
-        var existingPath = Environment.GetEnvironmentVariable("PATH") ?? "/usr/local/bin:/usr/bin:/bin";
-        psi.Environment["PATH"] = $"{AppPaths.ToolsDir}:{existingPath}";
         return psi;
     }
 
@@ -43,15 +27,15 @@ public class DnaEngineService
         var log = TerminalLogService.Instance;
         var ct = log.BeginTask();
         log.Info($"========== {taskTitle} ==========");
-        log.Command($"python3 -u {AppPaths.EngineScriptPath} {string.Join(" ", args.Select(QuoteForLog))}");
 
         try
         {
             var psi = BuildPsi(args);
+            log.Command($"{QuoteForLog(psi.FileName)} {string.Join(" ", psi.ArgumentList.Select(QuoteForLog))}");
             using var proc = new Process { StartInfo = psi, EnableRaisingEvents = true };
             if (!proc.Start())
             {
-                log.Error("无法启动核心引擎进程 python3");
+                log.Error("无法启动核心引擎进程 Python");
                 return -1;
             }
 
@@ -114,7 +98,7 @@ public class DnaEngineService
         var psi = BuildPsi(args);
         using var proc = new Process { StartInfo = psi };
         if (!proc.Start())
-            return (-1, string.Empty, "Failed to start python3");
+            return (-1, string.Empty, "Failed to start Python");
         var outTask = proc.StandardOutput.ReadToEndAsync();
         var errTask = proc.StandardError.ReadToEndAsync();
         try

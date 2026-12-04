@@ -17,10 +17,14 @@ public class FileManagerService
 
     public bool IsInsideRoot(string path)
     {
-        var full = Path.GetFullPath(path);
+        var full = Path.TrimEndingDirectorySeparator(Path.GetFullPath(path));
         var root = RootDir.TrimEnd(Path.DirectorySeparatorChar);
-        return full.Equals(root, StringComparison.Ordinal) ||
-               full.StartsWith(root + Path.DirectorySeparatorChar, StringComparison.Ordinal);
+        if (full.Equals(root, AppPaths.PathComparison)) return true;
+        if (!full.StartsWith(root + Path.DirectorySeparatorChar, AppPaths.PathComparison)) return false;
+        // The entry itself may be a link (rename, copy and delete work on the link).
+        for (var dir = Directory.GetParent(full); dir != null && !dir.FullName.Equals(root, AppPaths.PathComparison); dir = dir.Parent)
+            if (dir.LinkTarget != null) return false;
+        return true;
     }
 
     public string ClampToRoot(string path)
@@ -29,7 +33,22 @@ public class FileManagerService
         if (string.IsNullOrWhiteSpace(path))
             return RootDir;
         var full = Path.GetFullPath(path);
-        return IsInsideRoot(full) && Directory.Exists(full) ? full : RootDir;
+        return IsInsideRoot(full) && Directory.Exists(full) && new DirectoryInfo(full).LinkTarget == null ? full : RootDir;
+    }
+
+    public string ResolveFileForOpen(FileEntry entry)
+    {
+        var path = entry.FullPath;
+        var target = entry.IsSymlink ? entry.SymlinkTarget : null;
+        for (int depth = 0; depth <= 40; depth++)
+        {
+            if (!IsInsideRoot(path)) throw new IOException("文件位于工程目录以外");
+            if (target == null) return path;
+            path = Path.GetFullPath(target, Path.GetDirectoryName(path)!);
+            if (!IsInsideRoot(path)) throw new IOException("软链接目标位于工程目录以外");
+            target = RomLink.Target(new FileInfo(path));
+        }
+        throw new IOException("软链接嵌套过深");
     }
 
     public List<FileEntry> ListEntries(string currentDir)
@@ -45,7 +64,8 @@ public class FileManagerService
                 ? (FileSystemInfo)new DirectoryInfo(entryPath)
                 : new FileInfo(entryPath);
 
-            bool isSymlink = fsi.LinkTarget != null;
+            var linkTarget = RomLink.Target(fsi);
+            bool isSymlink = linkTarget != null;
             bool isDir = !isSymlink && Directory.Exists(entryPath);
             // If symlink points to a directory, treat as symlink entry (don't recurse blindly)
             long sizeBytes = 0;
@@ -60,7 +80,7 @@ public class FileManagerService
                 FullPath = entryPath,
                 IsDirectory = isDir,
                 IsSymlink = isSymlink,
-                SymlinkTarget = fsi.LinkTarget ?? string.Empty,
+                SymlinkTarget = linkTarget ?? string.Empty,
                 SizeBytes = sizeBytes,
                 SizeDisplay = isDir ? "-" : (isSymlink ? "Link" : FormatBytes(sizeBytes)),
                 TypeDisplay = isSymlink ? "软链接" : (isDir ? "文件夹" : GetExtensionType(name)),
@@ -138,7 +158,8 @@ public class FileManagerService
                     continue;
                 }
 
-                bool isSymlink = fsi.LinkTarget != null;
+                var linkTarget = RomLink.Target(fsi);
+                bool isSymlink = linkTarget != null;
                 bool isDir = !isSymlink && Directory.Exists(entryPath);
 
                 if (IsMatch(name))
@@ -165,7 +186,7 @@ public class FileManagerService
                         RelativeLocation = relParent,
                         IsDirectory = isDir,
                         IsSymlink = isSymlink,
-                        SymlinkTarget = fsi.LinkTarget ?? string.Empty,
+                        SymlinkTarget = linkTarget ?? string.Empty,
                         SizeBytes = sizeBytes,
                         SizeDisplay = isDir ? "-" : (isSymlink ? "Link" : FormatBytes(sizeBytes)),
                         TypeDisplay = isSymlink ? "软链接" : (isDir ? "文件夹" : GetExtensionType(name)),
@@ -194,11 +215,11 @@ public class FileManagerService
     public string RenameEntry(string sourcePath, string newName)
     {
         var fullSrc = Path.GetFullPath(sourcePath);
-        if (!IsInsideRoot(fullSrc) || fullSrc.Equals(RootDir, StringComparison.Ordinal))
+        if (!IsInsideRoot(fullSrc) || fullSrc.Equals(RootDir, AppPaths.PathComparison))
             throw new UnauthorizedAccessException("源路径不可重命名");
 
         var trimmed = (newName ?? string.Empty).Trim();
-        if (string.IsNullOrEmpty(trimmed) || trimmed == "." || trimmed == ".." || trimmed.Contains('/') || trimmed.Contains('\\'))
+        if (!AppPaths.IsValidName(trimmed))
             throw new ArgumentException("无效的名称");
 
         var parentDir = Path.GetDirectoryName(fullSrc) ?? RootDir;
@@ -209,27 +230,16 @@ public class FileManagerService
         if (fullSrc.Equals(Path.GetFullPath(dest), StringComparison.Ordinal))
             return dest;
 
-        if (File.Exists(dest) || Directory.Exists(dest) || new FileInfo(dest).LinkTarget != null)
+        if (!fullSrc.Equals(dest, AppPaths.PathComparison) && EntryExists(dest))
             throw new IOException($"已存在同名文件或目录: {trimmed}");
 
-        var srcInfo = Directory.Exists(fullSrc) ? (FileSystemInfo)new DirectoryInfo(fullSrc) : new FileInfo(fullSrc);
-        if (srcInfo.LinkTarget != null)
-        {
-            File.CreateSymbolicLink(dest, srcInfo.LinkTarget);
-            if (Directory.Exists(fullSrc)) Directory.Delete(fullSrc, false);
-            else File.Delete(fullSrc);
-        }
-        else if (Directory.Exists(fullSrc))
+        if ((File.GetAttributes(fullSrc) & FileAttributes.Directory) != 0)
         {
             Directory.Move(fullSrc, dest);
         }
-        else if (File.Exists(fullSrc))
-        {
-            File.Move(fullSrc, dest);
-        }
         else
         {
-            throw new FileNotFoundException("原文件或目录不存在", fullSrc);
+            File.Move(fullSrc, dest);
         }
 
         TerminalLogService.Instance.Success($"[文件管理] 已重命名: {Path.GetFileName(fullSrc)} -> {trimmed}");
@@ -239,7 +249,7 @@ public class FileManagerService
     public void CreateDirectory(string parentDir, string folderName)
     {
         var safeParent = ClampToRoot(parentDir);
-        if (string.IsNullOrWhiteSpace(folderName) || folderName.Contains('/') || folderName.Contains(".."))
+        if (!AppPaths.IsValidName(folderName.Trim()))
             throw new ArgumentException("无效的文件夹名称");
         var dest = Path.Combine(safeParent, folderName.Trim());
         if (!IsInsideRoot(dest))
@@ -252,14 +262,14 @@ public class FileManagerService
     {
         foreach (var p in paths)
         {
-            var full = Path.GetFullPath(p);
-            if (!IsInsideRoot(full) || full.Equals(RootDir, StringComparison.Ordinal))
+            var full = Path.TrimEndingDirectorySeparator(Path.GetFullPath(p));
+            if (!IsInsideRoot(full) || full.Equals(RootDir, AppPaths.PathComparison))
                 throw new UnauthorizedAccessException($"拒绝删除受保护路径: {full}");
 
             var fsi = Directory.Exists(full) ? (FileSystemInfo)new DirectoryInfo(full) : new FileInfo(full);
             if (fsi.LinkTarget != null)
             {
-                if (Directory.Exists(full)) Directory.Delete(full, false);
+                if ((fsi.Attributes & FileAttributes.Directory) != 0) Directory.Delete(full, false);
                 else File.Delete(full);
             }
             else if (Directory.Exists(full))
@@ -294,7 +304,7 @@ public class FileManagerService
         var fullSrc = Path.GetFullPath(sourcePath);
         var name = Path.GetFileName(fullSrc);
         var dest = Path.GetFullPath(Path.Combine(safeTarget, name));
-        if (isMove && fullSrc.Equals(dest, StringComparison.Ordinal))
+        if (isMove && fullSrc.Equals(dest, AppPaths.PathComparison))
             return false;
         return EntryExists(dest);
     }
@@ -304,7 +314,7 @@ public class FileManagerService
         var fsi = Directory.Exists(dest) ? (FileSystemInfo)new DirectoryInfo(dest) : new FileInfo(dest);
         if (fsi.LinkTarget != null)
         {
-            if (Directory.Exists(dest)) Directory.Delete(dest, false);
+            if ((fsi.Attributes & FileAttributes.Directory) != 0) Directory.Delete(dest, false);
             else File.Delete(dest);
         }
         else if (Directory.Exists(dest))
@@ -329,7 +339,7 @@ public class FileManagerService
         var fullDest = Path.GetFullPath(dest);
 
         if (Directory.Exists(fullSrc) && new DirectoryInfo(fullSrc).LinkTarget == null
-            && fullDest.StartsWith(fullSrc + Path.DirectorySeparatorChar, StringComparison.Ordinal))
+            && fullDest.StartsWith(fullSrc + Path.DirectorySeparatorChar, AppPaths.PathComparison))
             throw new InvalidOperationException("不能将文件夹复制到其自身子目录中");
 
         if (EntryExists(dest))
@@ -343,7 +353,7 @@ public class FileManagerService
                     dest = GetNonConflictingPath(dest);
                     break;
                 case FileConflictAction.Overwrite:
-                    if (fullSrc.Equals(fullDest, StringComparison.Ordinal))
+                    if (fullSrc.Equals(fullDest, AppPaths.PathComparison))
                     {
                         TerminalLogService.Instance.Info($"[文件管理] 源与目标相同，已保留原文件: {name}");
                         return;
@@ -361,17 +371,17 @@ public class FileManagerService
     {
         var safeTarget = ClampToRoot(targetDir);
         var fullSrc = Path.GetFullPath(sourcePath);
-        if (!IsInsideRoot(fullSrc) || fullSrc.Equals(RootDir, StringComparison.Ordinal))
+        if (!IsInsideRoot(fullSrc) || fullSrc.Equals(RootDir, AppPaths.PathComparison))
             throw new UnauthorizedAccessException($"源路径不可移动: {fullSrc}");
 
         var name = Path.GetFileName(fullSrc);
         var dest = Path.Combine(safeTarget, name);
         var fullDest = Path.GetFullPath(dest);
-        if (fullSrc.Equals(fullDest, StringComparison.Ordinal))
+        if (fullSrc.Equals(fullDest, AppPaths.PathComparison))
             return;
 
         if (Directory.Exists(fullSrc) && new DirectoryInfo(fullSrc).LinkTarget == null
-            && fullDest.StartsWith(fullSrc + Path.DirectorySeparatorChar, StringComparison.Ordinal))
+            && fullDest.StartsWith(fullSrc + Path.DirectorySeparatorChar, AppPaths.PathComparison))
             throw new InvalidOperationException("不能将文件夹移动到其自身子目录中");
 
         if (EntryExists(dest))
@@ -390,14 +400,7 @@ public class FileManagerService
             }
         }
 
-        var fsi = Directory.Exists(fullSrc) ? (FileSystemInfo)new DirectoryInfo(fullSrc) : new FileInfo(fullSrc);
-        if (fsi.LinkTarget != null)
-        {
-            File.CreateSymbolicLink(dest, fsi.LinkTarget);
-            if (Directory.Exists(fullSrc)) Directory.Delete(fullSrc, false);
-            else File.Delete(fullSrc);
-        }
-        else if (Directory.Exists(fullSrc))
+        if ((File.GetAttributes(fullSrc) & FileAttributes.Directory) != 0)
         {
             Directory.Move(fullSrc, dest);
         }
@@ -423,7 +426,7 @@ public class FileManagerService
     public void CreateSymlink(string currentDir, string linkName, string targetPath)
     {
         var safeDir = ClampToRoot(currentDir);
-        if (string.IsNullOrWhiteSpace(linkName) || linkName.Contains('/') || linkName.Contains(".."))
+        if (!AppPaths.IsValidName(linkName.Trim()))
             throw new ArgumentException("软链接名称无效");
         if (string.IsNullOrWhiteSpace(targetPath))
             throw new ArgumentException("软链接目标路径不能为空");
@@ -434,7 +437,7 @@ public class FileManagerService
         if (File.Exists(linkFull) || Directory.Exists(linkFull) || new FileInfo(linkFull).LinkTarget != null)
             throw new IOException($"目标位置已存在同名文件或链接: {linkName}");
 
-        File.CreateSymbolicLink(linkFull, targetPath.Trim());
+        RomLink.Create(linkFull, targetPath.Trim());
         TerminalLogService.Instance.Success($"[文件管理] 已创建软链接: {linkFull} -> {targetPath.Trim()}");
     }
 
@@ -446,6 +449,7 @@ public class FileManagerService
             if (!File.Exists(ext))
                 continue;
             var dest = Path.Combine(safeTarget, Path.GetFileName(ext));
+            if (new FileInfo(dest).LinkTarget != null) throw new IOException("不能覆盖软链接");
             File.Copy(ext, dest, overwrite: true);
             TerminalLogService.Instance.Success($"[文件管理] 已导入文件: {ext} -> {dest}");
         }
@@ -456,7 +460,7 @@ public class FileManagerService
         var fsi = Directory.Exists(src) ? (FileSystemInfo)new DirectoryInfo(src) : new FileInfo(src);
         if (fsi.LinkTarget != null)
         {
-            File.CreateSymbolicLink(dst, fsi.LinkTarget);
+            RomLink.CopyHostLink(fsi, dst);
             return;
         }
         if (Directory.Exists(src))

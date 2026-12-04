@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.IO.Compression;
-using System.Text.RegularExpressions;
+using System.Text;
+using System.Text.Json;
 using Avalonia.Media;
 using CommunityToolkit.Mvvm.ComponentModel;
 using DnaLinuxDesktop.Models;
@@ -164,44 +165,17 @@ public class ArchivePreviewService
         doc = null;
         try
         {
-            var psi = new ProcessStartInfo
-            {
-                FileName = "tar",
-                RedirectStandardOutput = true,
-                RedirectStandardError = true,
-                UseShellExecute = false,
-                CreateNoWindow = true
-            };
-            psi.ArgumentList.Add("-tvf");
-            psi.ArgumentList.Add(filePath);
-            using var proc = Process.Start(psi);
-            if (proc == null) return false;
-            var stdout = proc.StandardOutput.ReadToEnd();
-            proc.WaitForExit(15000);
-            if (proc.ExitCode != 0 || string.IsNullOrWhiteSpace(stdout))
-                return false;
-
+            var stdout = RunTar("list", filePath);
+            var result = JsonSerializer.Deserialize<List<TarMember>>(stdout,
+                new JsonSerializerOptions { PropertyNameCaseInsensitive = true }) ?? [];
             var entries = new List<ArchiveEntryItem>();
             int fileCount = 0;
             long totalRaw = 0;
-            // Example: -rw-r--r-- root/root  1234 2026-01-01 12:00 path/to/file
-            var rx = new Regex(@"^([\-dlcbps][rwxstST\-]{9})\s+\S+\s+(\d+)\s+(\d{4}-\d{2}-\d{2}\s+\d{2}:\d{2})\s+(.+)$");
-            foreach (var rawLine in stdout.Split('\n', StringSplitOptions.RemoveEmptyEntries))
+            foreach (var member in result)
             {
-                var m = rx.Match(rawLine.TrimEnd('\r'));
-                if (!m.Success) continue;
-                var perms = m.Groups[1].Value;
-                long size = long.TryParse(m.Groups[2].Value, out var s) ? s : 0;
-                var mtime = m.Groups[3].Value;
-                var pathPart = m.Groups[4].Value;
-                if (perms.StartsWith('l'))
-                {
-                    var arrowIdx = pathPart.IndexOf(" -> ", StringComparison.Ordinal);
-                    if (arrowIdx > 0) pathPart = pathPart[..arrowIdx];
-                }
-                bool isDir = perms.StartsWith('d') || pathPart.EndsWith('/');
-                var norm = NormalizeArchivePath(pathPart);
-                if (string.IsNullOrEmpty(norm)) continue;
+                var norm = member.Path;
+                var isDir = member.Directory;
+                var size = member.Size;
                 var slashIdx = norm.LastIndexOf('/');
                 var parent = slashIdx >= 0 ? norm[..slashIdx] : string.Empty;
                 var name = slashIdx >= 0 ? norm[(slashIdx + 1)..] : norm;
@@ -223,8 +197,8 @@ public class ArchivePreviewService
                     SizeDisplay = isDir ? "-" : FormatBytes(size),
                     CompressedSizeDisplay = "-",
                     MethodDisplay = isDir ? "目录" : "TAR",
-                    ModifiedDisplay = mtime,
-                    IconKind = isDir ? FileIconKind.Folder : (perms.StartsWith('l') ? FileIconKind.Symlink : ClassifyIcon(name))
+                    ModifiedDisplay = member.Modified,
+                    IconKind = isDir ? FileIconKind.Folder : (member.Link ? FileIconKind.Symlink : ClassifyIcon(name))
                 });
             }
 
@@ -334,34 +308,7 @@ public class ArchivePreviewService
         }
         else
         {
-            var psi = new ProcessStartInfo
-            {
-                FileName = "tar",
-                RedirectStandardOutput = true,
-                RedirectStandardError = true,
-                UseShellExecute = false,
-                CreateNoWindow = true
-            };
-            psi.ArgumentList.Add("-xOf");
-            psi.ArgumentList.Add(doc.ArchivePath);
-            psi.ArgumentList.Add(normTarget);
-            using var proc = Process.Start(psi) ?? throw new InvalidOperationException("无法启动 tar");
-            using var ms = new MemoryStream();
-            var buf = new byte[65536];
-            int read;
-            while ((read = proc.StandardOutput.BaseStream.Read(buf, 0, buf.Length)) > 0)
-            {
-                ms.Write(buf, 0, read);
-                if (ms.Length > maxBytes)
-                {
-                    try { proc.Kill(); } catch { }
-                    throw new InvalidOperationException($"条目大小超过文本预览上限 ({FormatBytes(maxBytes)})");
-                }
-            }
-            proc.WaitForExit(15000);
-            if (proc.ExitCode != 0)
-                throw new InvalidOperationException($"读取 TAR 条目失败: {proc.StandardError.ReadToEnd().Trim()}");
-            return ms.ToArray();
+            return RunTar("read", doc.ArchivePath, args: [normTarget, maxBytes.ToString(System.Globalization.CultureInfo.InvariantCulture)]);
         }
     }
 
@@ -424,7 +371,9 @@ public class ArchivePreviewService
                 }
 
                 var targetPath = Path.GetFullPath(Path.Combine(safeDest, norm));
-                if (!targetPath.StartsWith(fullDestRoot, StringComparison.Ordinal))
+                if (norm.Split('/').Any(part => !AppPaths.IsValidName(part)) ||
+                    !targetPath.StartsWith(fullDestRoot, AppPaths.PathComparison) ||
+                    !FileManagerService.Instance.IsInsideRoot(targetPath) || new FileInfo(targetPath).LinkTarget != null)
                     continue; // Zip-slip protection
 
                 if (entry.FullName.EndsWith('/') || entry.FullName.EndsWith('\\'))
@@ -444,38 +393,34 @@ public class ArchivePreviewService
         }
         else
         {
-            var psi = new ProcessStartInfo
-            {
-                FileName = "tar",
-                RedirectStandardOutput = true,
-                RedirectStandardError = true,
-                UseShellExecute = false,
-                CreateNoWindow = true
-            };
-            psi.ArgumentList.Add("-xf");
-            psi.ArgumentList.Add(doc.ArchivePath);
-            psi.ArgumentList.Add("-C");
-            psi.ArgumentList.Add(safeDest);
-            if (selectedPaths is { Count: > 0 })
-            {
-                foreach (var sel in selectedPaths)
-                {
-                    var norm = NormalizeArchivePath(sel);
-                    if (!string.IsNullOrEmpty(norm))
-                        psi.ArgumentList.Add(norm);
-                }
-            }
-
-            using var proc = Process.Start(psi) ?? throw new InvalidOperationException("无法启动 tar");
-            var err = proc.StandardError.ReadToEnd();
-            proc.WaitForExit(60000);
-            if (proc.ExitCode != 0)
-                throw new InvalidOperationException($"TAR 解压失败: {err.Trim()}");
-
-            int count = selectedPaths?.Count ?? doc.FileCount;
+            var result = RunTar("extract", doc.ArchivePath, selectedPaths ?? [], safeDest);
+            var count = int.Parse(Encoding.UTF8.GetString(result), System.Globalization.CultureInfo.InvariantCulture);
             TerminalLogService.Instance.Success($"[压缩包] 已提取 TAR 内容到: {safeDest}");
             return count;
         }
+    }
+
+    private sealed record TarMember(string Path, bool Directory, bool Link, long Size, string Modified);
+
+    private static byte[] RunTar(string action, string archive, IReadOnlyCollection<string>? selected = null, params string[] args)
+    {
+        var info = AppPaths.PythonProcess(AppPaths.FindEngineScript("archive_tar.py"));
+        info.RedirectStandardInput = selected != null;
+        if (selected != null) info.StandardInputEncoding = new UTF8Encoding(false);
+        foreach (var arg in new[] { action, archive }.Concat(args)) info.ArgumentList.Add(arg);
+        using var proc = Process.Start(info) ?? throw new IOException("无法启动 TAR 读取器");
+        var errors = proc.StandardError.ReadToEndAsync();
+        using var output = new MemoryStream();
+        var read = proc.StandardOutput.BaseStream.CopyToAsync(output);
+        if (selected != null)
+        {
+            proc.StandardInput.Write(JsonSerializer.Serialize(selected.Select(NormalizeArchivePath)));
+            proc.StandardInput.Close();
+        }
+        proc.WaitForExit();
+        Task.WhenAll(read, errors).GetAwaiter().GetResult();
+        if (proc.ExitCode != 0) throw new InvalidDataException(errors.Result.Trim());
+        return output.ToArray();
     }
 
     public static string NormalizeArchivePath(string path)

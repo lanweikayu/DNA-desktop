@@ -778,7 +778,9 @@ class Inode:
         while offset < len(raw_data):
             dirent = ext4_dir_entry_2._from_buffer_copy(raw_data, offset, platform64=self.volume.platform64)
 
-            if dirent.file_type != InodeType.CHECKSUM:
+            if dirent.rec_len < 8 or dirent.rec_len > len(raw_data) - offset:
+                raise Ext4Error("Invalid EXT4 directory entry length")
+            if dirent.inode != 0 and dirent.file_type != InodeType.CHECKSUM:
                 yield decode_name(dirent.name), dirent.inode, dirent.file_type
 
             offset += dirent.rec_len

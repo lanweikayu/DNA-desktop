@@ -1,5 +1,6 @@
 """MCP version adapter: scoped transport, argument validation, non-mutating queries."""
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -45,7 +46,11 @@ class Versions(unittest.TestCase):
             with self.subTest(act=act, fields=fields), self.assertRaises(ValueError):
                 self.call(act, **fields)
         self.tree.rmdir()
-        self.tree.symlink_to(self.root, target_is_directory=True)
+        if os.name == 'nt':
+            import _winapi
+            _winapi.CreateJunction(str(self.root), str(self.tree))
+        else:
+            self.tree.symlink_to(self.root, target_is_directory=True)
         with self.assertRaises((PermissionError, ValueError)):
             self.call('status')
 
