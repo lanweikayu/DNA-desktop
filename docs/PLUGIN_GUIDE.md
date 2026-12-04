@@ -67,7 +67,7 @@ for image in sorted(Path(os.environ["DNA_INPUT"]).glob("*.img")):
 | `DNA_PRO` | `~/DNA/DNA_HyperOS` | 当前选中的工程根目录 |
 | `DNA_INPUT` | `~/DNA/DNA_HyperOS/input` | 当前工程输入镜像目录 (`input`) |
 | `DNA_DECOMP` | `~/DNA/DNA_HyperOS/decomp` | 当前工程分解目录 (`decomp`，含 `decomp/config/`) |
-| `DNA_DRO` | `~/DNA/DNA_HyperOS/decomp` | 兼容 DNA-Android 的解包目录变量（指向 `decomp`） |
+| `DNA_DRO` | `~/DNA/DNA_HyperOS/decomp` | 当前工程的解包目录，可用来定位待处理的分区文件 |
 | `DNA_OUT` | `~/DNA/DNA_HyperOS/out` | 当前工程合成输出目录 (`out`) |
 | `DNA_PROJECT_NAME` | `DNA_HyperOS` | 当前工程文件夹名 |
 | `DNA_CONFIG_DIR` | `~/.DNA` | 软件配置与插件根目录 |

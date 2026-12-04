@@ -19,7 +19,7 @@
 ### 2. 镜像合成与格式转换
 - **独立合成入口**：拆分为「合成 img」「合成 dat」「合成 br」「合成 super」，按需展示各自支持的参数，不包含去除 AVB / data 加密选项。
 - **文件系统支持**：
-  - `EXT4`：支持读写（`rw`）/ 只读（`ro`）、自动/原镜像大小（默认按 DNA-Android `1%` 最低 `1 MiB` 预留空间，可在「设置」中按 `1%–10%` 调节，并含 4KB 块/元数据下限保底与 `ENOSPC` 自动重试）、`resize2fs -M` 空间压缩，完整兼容 Android 10+ System-as-Root (`system`) 挂载点与权限匹配。
+  - `EXT4`：支持读写（`rw`）/ 只读（`ro`）、自动/原镜像大小（默认预留 `1%` 空间，最低 `1 MiB`，可在「设置」中按 `1%–10%` 调节，并含 4KB 块/元数据下限保底与 `ENOSPC` 自动重试）、`resize2fs -M` 空间压缩，完整兼容 Android 10+ System-as-Root (`system`) 挂载点与权限匹配。
   - `EROFS`：支持 `lz4hc` / `lz4` / `lzma` 压缩方式与 `0–9` 压缩等级。
   - `F2FS`：支持 Android 压缩与只读属性（同步使用设置中的 `EXT4/F2FS 预留空间` 比例）。
   - `Kernel / Boot`：基于 `magiskboot` + `cpio` 解包与重打包。
@@ -93,7 +93,7 @@ sudo apt-get update
 sudo apt-get install -y \
   dotnet-sdk-10.0 git python3 python3-protobuf python3-httpx python3-zstd \
   brotli zstd e2fsprogs erofs-utils f2fs-tools android-sdk-libsparse-utils \
-  dpkg-deb zip unzip fonts-wqy-microhei
+  dpkg zip unzip fonts-wqy-microhei
 ```
 
 一键发布并生成 `DNA-desktop-linux-install.deb`：
@@ -122,6 +122,6 @@ dotnet run --project tests/DnaServiceTests/DnaServiceTests.csproj
 
 ## 文档
 
-- 开发架构与逆向分析文档：[docs/DEVELOPMENT.md](docs/DEVELOPMENT.md)
+- [项目维护指南](docs/DEVELOPMENT.md)：源码入口、工程目录、回归测试和 Debian 发布流程
 - 插件配置与开发指南：[docs/PLUGIN_GUIDE.md](docs/PLUGIN_GUIDE.md)
 - MCP 服务与 CC Switch 接入指南：[docs/MCP_GUIDE.md](docs/MCP_GUIDE.md)
