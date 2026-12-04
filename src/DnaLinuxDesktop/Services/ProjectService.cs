@@ -114,10 +114,18 @@ public class ProjectService
             }
             else
             {
-                File.SetAttributes(entry, FileAttributes.Normal);
+                ClearReadOnly(entry);
                 File.Delete(entry);
             }
         }
+        ClearReadOnly(dirPath);
         Directory.Delete(dirPath, false);
+    }
+
+    internal static void ClearReadOnly(string path)
+    {
+        var attributes = File.GetAttributes(path);
+        if ((attributes & (FileAttributes.ReadOnly | FileAttributes.ReparsePoint)) == FileAttributes.ReadOnly)
+            File.SetAttributes(path, attributes & ~FileAttributes.ReadOnly);
     }
 }

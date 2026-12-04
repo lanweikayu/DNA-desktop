@@ -23,6 +23,7 @@ public partial class TextEditorViewModel : ObservableObject
     private string _savedSnapshot = string.Empty;
     private bool _hasUtf8Bom;
     private bool _useCrLf;
+    private bool _savedCrLf, _openedCrLf;
     private bool _suppressDirty;
     private bool _backupCreatedThisSession;
     private List<int> _matchOffsets = new();
@@ -89,6 +90,7 @@ public partial class TextEditorViewModel : ObservableObject
                 LoadError = $"文件体积较大 ({ArchivePreviewService.FormatBytes(fi.Length)})，超过内置编辑器 10 MB 文本上限";
                 return;
             }
+            IsReadOnly = fi.IsReadOnly;
             var raw = File.ReadAllBytes(path);
             DecodeBytes(raw);
         }
@@ -125,7 +127,7 @@ public partial class TextEditorViewModel : ObservableObject
         if (HasBinaryWarning)
             text = text.Replace('\0', '\uFFFD');
 
-        _useCrLf = text.Contains("\r\n", StringComparison.Ordinal);
+        _useCrLf = _savedCrLf = _openedCrLf = text.Contains("\r\n", StringComparison.Ordinal);
         LineEndingDisplay = _useCrLf ? "CRLF" : "LF";
         var normalized = text.Replace("\r\n", "\n").Replace('\r', '\n');
 
@@ -153,7 +155,7 @@ public partial class TextEditorViewModel : ObservableObject
                 _history.Add(new Edit(start, oldValue[start..oldEnd], newValue[start..newEnd]));
                 _position++;
             }
-            IsDirty = !string.Equals(newValue, _savedSnapshot, StringComparison.Ordinal);
+            IsDirty = newValue != _savedSnapshot || _useCrLf != _savedCrLf;
             RefreshHistoryCommands();
             OnPropertyChanged(nameof(WindowTitle));
         }
@@ -251,10 +253,12 @@ public partial class TextEditorViewModel : ObservableObject
     [RelayCommand]
     public void ToggleLineEnding()
     {
+        if (!CanSave) return;
         _useCrLf = !_useCrLf;
         LineEndingDisplay = _useCrLf ? "CRLF" : "LF";
-        IsDirty = true;
+        IsDirty = Content != _savedSnapshot || _useCrLf != _savedCrLf;
         OnPropertyChanged(nameof(WindowTitle));
+        RefreshHistoryCommands();
         StatusNotice = $"换行符已切换为 {LineEndingDisplay}";
     }
 
@@ -296,7 +300,7 @@ public partial class TextEditorViewModel : ObservableObject
 
     private bool CanGoBack() => CanSave && _position > 0;
     private bool CanGoForward() => CanSave && _position < _history.Count;
-    private bool CanRestoreOpened() => CanSave && Content != _openedSnapshot;
+    private bool CanRestoreOpened() => CanSave && (Content != _openedSnapshot || _useCrLf != _openedCrLf);
     private bool CanRestoreSaved() => CanSave && IsDirty;
 
     [RelayCommand(CanExecute = nameof(CanGoBack))]
@@ -320,13 +324,17 @@ public partial class TextEditorViewModel : ObservableObject
     [RelayCommand(CanExecute = nameof(CanRestoreOpened))]
     private void RestoreOpened()
     {
-        if (CanRestoreOpened()) Content = _openedSnapshot;
+        if (!CanRestoreOpened()) return;
+        if (_useCrLf != _openedCrLf) ToggleLineEnding();
+        Content = _openedSnapshot;
     }
 
     [RelayCommand(CanExecute = nameof(CanRestoreSaved))]
     private void RestoreSaved()
     {
-        if (CanRestoreSaved()) Content = _savedSnapshot;
+        if (!CanRestoreSaved()) return;
+        if (_useCrLf != _savedCrLf) ToggleLineEnding();
+        Content = _savedSnapshot;
     }
 
     private void RefreshHistoryCommands()
@@ -431,7 +439,7 @@ public partial class TextEditorViewModel : ObservableObject
     {
         if (!CanSave)
         {
-            StatusNotice = IsReadOnly ? "只读归档不可直接回写保存" : "无法保存";
+            StatusNotice = IsReadOnly ? "当前文件为只读模式" : "无法保存";
             return false;
         }
 
@@ -441,6 +449,7 @@ public partial class TextEditorViewModel : ObservableObject
             var outputText = _useCrLf ? normalized.Replace("\n", "\r\n") : normalized;
             var utf8 = new UTF8Encoding(encoderShouldEmitUTF8Identifier: _hasUtf8Bom);
             var bytes = utf8.GetBytes(outputText);
+            if (_hasUtf8Bom) bytes = [.. utf8.GetPreamble(), .. bytes];
 
             string? createdBackupName = null;
             if (!string.IsNullOrEmpty(_diskFilePath))
@@ -467,6 +476,7 @@ public partial class TextEditorViewModel : ObservableObject
             }
 
             _savedSnapshot = normalized;
+            _savedCrLf = _useCrLf;
             IsDirty = false;
             RefreshHistoryCommands();
             OnPropertyChanged(nameof(WindowTitle));

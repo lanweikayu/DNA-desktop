@@ -4,28 +4,31 @@ sdat2img and img2sdat converters.
 Reverse-engineered from DNA-Android (dna.sdat2img & blockimgdiff.img2sdat) via IDA Pro.
 """
 import os
-import sys
+import tempfile
 from typing import List, Tuple
 
 import blockimgdiff
 import sparse_img
 
+BLOCK_SIZE = 4096
+
 
 def _parse_rangeset(src: str) -> List[Tuple[int, int]]:
     src_set = src.split(",")
     num_set = [int(item) for item in src_set]
-    if len(num_set) != num_set[0] + 1:
+    if not num_set or num_set[0] % 2 or len(num_set) != num_set[0] + 1:
         raise ValueError(f"Error on parsing following data to rangeset:\n{src}")
-    return [(num_set[i], num_set[i + 1]) for i in range(1, len(num_set), 2)]
+    ranges = [(num_set[i], num_set[i + 1]) for i in range(1, len(num_set), 2)]
+    if any(begin < 0 or end <= begin for begin, end in ranges):
+        raise ValueError("Invalid DAT block range")
+    return ranges
 
 
-def sdat2img(transfer_list_file: str, new_data_file: str, output_image_file: str) -> str:
+def sdat2img(transfer_list_file: str, new_data_file: str, output_image_file: str, *, segments=()) -> str:
     """Convert Android *.new.dat + *.transfer.list into raw *.img."""
-    BLOCK_SIZE = 4096
-    commands = []
-    max_file_size = 0
-
-    with open(transfer_list_file, "r", encoding="utf-8") as tl:
+    new_ranges = []
+    size_blocks = 0
+    with open(transfer_list_file, "r", encoding="utf-8-sig") as tl:
         version = int(tl.readline().strip())
         _new_blocks = int(tl.readline().strip())
         if version >= 2:
@@ -33,42 +36,49 @@ def sdat2img(transfer_list_file: str, new_data_file: str, output_image_file: str
             tl.readline()  # max stash blocks
 
         for line in tl:
-            parts = line.strip().split(" ")
-            if not parts or not parts[0]:
+            parts = line.split()
+            if not parts:
                 continue
             cmd = parts[0]
-            if cmd in ("erase", "new", "zero"):
-                if len(parts) >= 2:
-                    rset = _parse_rangeset(parts[1])
-                    commands.append((cmd, rset))
-                    for _, end in rset:
-                        if end * BLOCK_SIZE > max_file_size:
-                            max_file_size = end * BLOCK_SIZE
-            elif not cmd[0].isdigit():
-                print(f'Command "{cmd}" is not valid.', file=sys.stderr, flush=True)
-
-    with open(output_image_file, "wb") as output_img, open(new_data_file, "rb") as new_dat:
-        for cmd, ranges in commands:
+            if cmd not in ("erase", "new", "zero") or len(parts) != 2:
+                raise ValueError(f"Unsupported DAT transfer: {line.strip()}")
+            ranges = _parse_rangeset(parts[1])
+            for _, end in ranges:
+                size_blocks = max(size_blocks, end)
             if cmd == "new":
-                for begin, end in ranges:
-                    block_count = end - begin
-                    output_img.seek(begin * BLOCK_SIZE)
-                    while block_count > 0:
-                        chunk_blocks = min(block_count, 256)
-                        data = new_dat.read(chunk_blocks * BLOCK_SIZE)
-                        if not data:
-                            break
-                        output_img.write(data)
-                        block_count -= chunk_blocks
-            elif cmd in ("erase", "zero"):
-                # Ensure file extends to max size if trailing zero/erase
-                continue
-        if max_file_size > 0:
-            output_img.seek(0, os.SEEK_END)
-            if output_img.tell() < max_file_size:
-                output_img.truncate(max_file_size)
+                new_ranges.extend(ranges)
 
+    destination_dir = os.path.dirname(os.path.abspath(output_image_file))
+    with tempfile.TemporaryDirectory(prefix=".dna-dat-", dir=destination_dir) as work:
+        temporary = os.path.join(work, "image")
+        with open(temporary, "wb") as output:
+            _copy_dat_ranges([new_data_file, *segments], new_ranges, output)
+            output.truncate(size_blocks * BLOCK_SIZE)
+        os.replace(temporary, output_image_file)
     return output_image_file
+
+
+def _copy_dat_ranges(sources, new_ranges, output):
+    """Stream numbered segments directly into the image, including splits within a block."""
+    ranges = iter(new_ranges)
+    remaining = 0
+    for source in sources:
+        with open(source, "rb") as stream:
+            while True:
+                if remaining == 0:
+                    extent = next(ranges, None)
+                    if extent is None:
+                        return
+                    begin, end = extent
+                    output.seek(begin * BLOCK_SIZE)
+                    remaining = (end - begin) * BLOCK_SIZE
+                chunk = stream.read(min(remaining, 1024 * 1024))
+                if not chunk:
+                    break
+                output.write(chunk)
+                remaining -= len(chunk)
+    if remaining or next(ranges, None) is not None:
+        raise ValueError("Truncated DAT data")
 
 
 def img2sdat(input_sparse_img: str, out_dir: str, prefix: str, version: int = 4) -> Tuple[str, str, str]:

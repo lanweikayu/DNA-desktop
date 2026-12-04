@@ -1,16 +1,17 @@
 <Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
-  <Package Name="DNA Desktop" Manufacturer="DNA Desktop" Version="$(Version)"
+  <Package Name="DNA-desktop-windows" Manufacturer="DNA Desktop" Version="$(Version)"
            UpgradeCode="7986BCC8-1296-4E96-94ED-566235D60C38" Scope="perMachine">
-    <MajorUpgrade DowngradeErrorMessage="A newer version of DNA Desktop is installed." />
+    <MajorUpgrade AllowSameVersionUpgrades="yes" Schedule="afterInstallInitialize"
+                  DowngradeErrorMessage="A newer version of DNA-desktop-windows is installed." />
     <MediaTemplate EmbedCab="yes" CompressionLevel="high" />
     <StandardDirectory Id="ProgramFiles64Folder">
       <Directory Id="INSTALLFOLDER" Name="DNA Desktop" />
     </StandardDirectory>
     <StandardDirectory Id="ProgramMenuFolder" />
-    <Feature Id="Desktop" Title="DNA Desktop">
+    <Feature Id="Desktop" Title="DNA-desktop-windows">
       <Component Directory="INSTALLFOLDER">
         <File Id="DnaExe" Source="$(AppDir)\DNA.exe" KeyPath="yes">
-          <Shortcut Id="StartMenu" Name="DNA Desktop" Directory="ProgramMenuFolder"
+          <Shortcut Id="StartMenu" Name="DNA-desktop-windows" Directory="ProgramMenuFolder"
                     Advertise="yes" WorkingDirectory="INSTALLFOLDER" />
         </File>
         <Environment Id="CommandPath" Name="PATH" Value="[INSTALLFOLDER]"

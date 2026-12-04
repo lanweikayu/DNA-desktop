@@ -120,6 +120,25 @@ fmSvc.CreateSymlink(inpDir, "a_link", "a.txt");
 Assert(fmSvc.ListEntries(inpDir).Any(e => e.Name == "a_link" && e.IsSymlink && e.SymlinkTarget == "a.txt"), "Symlink failed");
 if (OperatingSystem.IsWindows())
 {
+    Assert(AppPaths.ProductName == "DNA-desktop-windows" && LocalizationService.Instance["AppTitle"] == AppPaths.ProductName &&
+        FileVersionInfo.GetVersionInfo(typeof(AppPaths).Assembly.Location).ProductName == AppPaths.ProductName,
+        "Win32 title and product metadata must agree");
+    var readOnly = Path.Combine(inpDir, "只读.txt");
+    File.WriteAllText(readOnly, "原文");
+    File.SetAttributes(readOnly, FileAttributes.ReadOnly);
+    var reader = new TextEditorViewModel(readOnly);
+    Assert(reader.IsReadOnly && !reader.CanSave && !reader.SaveDocument() && !File.Exists(readOnly + ".bak"), "Read-only editor guards");
+    fmSvc.DeleteEntries([readOnly]);
+    Assert(!File.Exists(readOnly), "Cannot delete read-only file");
+    var caseDir = Directory.CreateDirectory(Path.Combine(inpDir, "rom")).FullName;
+    fmSvc.RenameEntry(caseDir, "ROM");
+    Assert(Directory.GetDirectories(inpDir).Select(Path.GetFileName).Contains("ROM", StringComparer.Ordinal), "Case-only directory rename");
+    var nested = Path.Combine(caseDir, "文件.txt");
+    File.WriteAllText(nested, "one");
+    File.SetAttributes(nested, FileAttributes.ReadOnly);
+    File.SetAttributes(caseDir, File.GetAttributes(caseDir) | FileAttributes.ReadOnly);
+    fmSvc.DeleteEntries([caseDir]);
+    Assert(!Directory.Exists(caseDir), "Cannot delete a read-only directory tree");
     var link = Path.Combine(inpDir, "a_link");
     fmSvc.CopySingleEntry(link, outDir);
     var copied = fmSvc.ListEntries(outDir).Single(e => e.Name == "a_link");
@@ -171,6 +190,16 @@ var origBakSetting = SettingsService.Instance.Current.CreateTextBackup;
 try
 {
     SettingsService.Instance.Current.CreateTextBackup = true;
+    var bomFile = Path.Combine(inpDir, "BOM 注释.txt");
+    File.WriteAllText(bomFile, "原文\r\n", new System.Text.UTF8Encoding(true));
+    var bom = new TextEditorViewModel(bomFile);
+    bom.ToggleLineEndingCommand.Execute(null);
+    Assert(bom.IsDirty && bom.LineEndingDisplay == "LF", "Changing CRLF must dirty the document");
+    bom.RestoreSavedCommand.Execute(null);
+    Assert(!bom.IsDirty && bom.LineEndingDisplay == "CRLF", "Restore must also restore saved line endings");
+    bom.Content += "下一行\n";
+    Assert(bom.SaveDocument() && File.ReadAllBytes(bomFile).SequenceEqual(
+        new byte[] { 0xef, 0xbb, 0xbf }.Concat("原文\r\n下一行\r\n"u8.ToArray())), "Preserve UTF-8 BOM and CRLF");
     var propPath = Path.Combine(inpDir, "sub_renamed", "build.prop");
     var bakPath = propPath + ".bak";
     var edVm = new TextEditorViewModel(propPath);
@@ -233,6 +262,10 @@ Assert(System.Text.Encoding.UTF8.GetString(updatedBytes).Contains("\"mode\":\"pr
 // Extract archive entries cleanly into out/
 int extCnt = ArchivePreviewService.Instance.ExtractEntries(arcDoc, new[] { "META-INF" }, outDir);
 Assert(extCnt == 1 && File.Exists(Path.Combine(outDir, "META-INF", "MANIFEST.MF")), "Archive extract failed");
+File.SetAttributes(fakeApkPath, FileAttributes.ReadOnly);
+Assert(!arcDoc.IsWritable && new TextEditorViewModel(arcDoc, "assets/config.json").IsReadOnly,
+    "Read-only APK must open its entries in read-only mode");
+File.SetAttributes(fakeApkPath, FileAttributes.Normal);
 var tarPath = Path.Combine(inpDir, "测试 archive.data");
 using (var tarStream = File.Create(tarPath))
 using (var gzip = new System.IO.Compression.GZipStream(tarStream, System.IO.Compression.CompressionLevel.Fastest))
@@ -249,6 +282,35 @@ Assert(tarDoc.Format == ArchiveFormatKind.Tar && tarDoc.FileCount == 1, "TAR met
 Assert(ArchivePreviewService.Instance.ReadEntryBytes(tarDoc, "目录/build.prop").SequenceEqual("test"u8.ToArray()), "TAR preview failed");
 Assert(ArchivePreviewService.Instance.ExtractEntries(tarDoc, ["目录"], outDir) == 1 &&
     File.ReadAllText(Path.Combine(outDir, "目录", "build.prop")) == "test", "TAR selection extraction failed");
+if (OperatingSystem.IsWindows())
+{
+    foreach (var format in new[] { "zip", "tar" })
+    {
+        var archive = Path.Combine(inpDir, "case." + format);
+        var names = new[] { "Settings/build.prop", "settings/build.prop" };
+        using (var file = File.Create(archive))
+        {
+            if (format == "zip")
+            {
+                using var writer = new System.IO.Compression.ZipArchive(file, System.IO.Compression.ZipArchiveMode.Create);
+                foreach (var name in names) { using var target = writer.CreateEntry(name).Open(); target.Write("abc"u8); }
+            }
+            else
+            {
+                using var writer = new System.Formats.Tar.TarWriter(file);
+                foreach (var name in names) writer.WriteEntry(new System.Formats.Tar.PaxTarEntry(
+                    System.Formats.Tar.TarEntryType.RegularFile, name) { DataStream = new MemoryStream("abc"u8.ToArray()) });
+            }
+        }
+        var doc = ArchivePreviewService.Instance.LoadArchive(archive);
+        var dest = Directory.CreateDirectory(Path.Combine(outDir, format)).FullName;
+        try { ArchivePreviewService.Instance.ExtractEntries(doc, null, dest); throw new Exception("Case collision silently merged entries"); }
+        catch (Exception ex) when (ex.Message.Contains("大小写")) { }
+        Assert(!Directory.EnumerateFileSystemEntries(dest).Any(), "Case collision left partial output");
+        Assert(ArchivePreviewService.Instance.ExtractEntries(doc, [names[0]], dest) == 1 &&
+            File.ReadAllText(Path.Combine(dest, names[0])) == "abc", "A single selected case variant must extract");
+    }
+}
 Console.WriteLine("  [OK] FileManager multi-select, symlink, sandbox, rename, recursive search, TextEditor, and ArchivePreview verified");
 
 // 3. TerminalLogService high-throughput burst test + semantic green/red classification
@@ -286,6 +348,36 @@ try
     var testPlugin = ps.ListPlugins().Single(p => p.Id == fixture.Name);
     Assert(await ps.ExecutePluginAsync(testPlugin, "DNA_unit_alpha", path1!, new() { ["ARG"] = "a b" }) == 17, "Python exit code lost");
     Assert(TerminalLogService.Instance.GetFullLogText().Contains("plugin-probe:DNA_unit_alpha:a b"), "Plugin environment/output lost");
+    var extra = Path.Combine(fixture.FullName, "资源.dat");
+    File.WriteAllText(extra, "new resource");
+    File.WriteAllText(Path.Combine(fixture.FullName, "run.py"), "raise RuntimeError('incomplete update')");
+    using (File.Open(extra, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+        Assert(!ps.InstallPluginFromFolder(fixture.FullName).Success, "Locked plugin update should report failure");
+    Assert(File.ReadAllText(Path.Combine(testPlugin.FolderPath, "run.py")) == script, "Failed upgrade replaced installed plugin");
+    File.WriteAllText(Path.Combine(fixture.FullName, "run.py"), script);
+    var terminal = TerminalLogService.Instance;
+    var prior = terminal.BeginTask();
+    var next = terminal.BeginTask();
+    terminal.EndTask(prior);
+    terminal.CancelTask();
+    Assert(prior.IsCancellationRequested && next.IsCancellationRequested, "Old task completion detached cancel from the new task");
+    terminal.EndTask(next);
+    var pidPath = Path.Combine(fixture.FullName, "子进程.pid");
+    File.WriteAllText(Path.Combine(testPlugin.FolderPath, "run.py"), """
+        import os, sys, pathlib, subprocess
+        child = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(30)'])
+        pathlib.Path(os.environ['PID_FILE']).write_text(str(child.pid))
+        child.wait()
+        """);
+    var running = ps.ExecutePluginAsync(testPlugin, "DNA_unit_alpha", path1!, new() { ["PID_FILE"] = pidPath });
+    using (var limit = new CancellationTokenSource(TimeSpan.FromSeconds(8)))
+        while (!File.Exists(pidPath) || new FileInfo(pidPath).Length == 0) await Task.Delay(50, limit.Token);
+    using (var child = Process.GetProcessById(int.Parse(File.ReadAllText(pidPath))))
+    {
+        terminal.CancelTask();
+        Assert(await running.WaitAsync(TimeSpan.FromSeconds(5)) == -2, "Plugin did not return its cancel status");
+        Assert(child.WaitForExit(4000), "Cancelling the plugin left its worker running");
+    }
     File.WriteAllText(Path.Combine(fixture.FullName, "main.py"), script);
     foreach (var invalid in new[] { "{}invalid", """{"entry":"run.sh"}""", """{"entry":"../run.py"}""", """{"entry":"/outside.py"}""", """{"interpreter":"sh"}""", """{"inline_command":"unused"}""" })
     {

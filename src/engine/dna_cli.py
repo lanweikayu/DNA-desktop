@@ -66,13 +66,16 @@ def resolve_tool(name: str) -> str:
     return local_bin
 
 
-def run_cmd(cmd: List[str], cwd: Optional[str] = None, check: bool = True) -> int:
+def run_cmd(cmd: List[str], cwd: Optional[str] = None, check: bool = True, *, input_stream=None, output_stream=None) -> int:
     """Execute a subprocess and stream all stdout/stderr live (NEVER > /dev/null)."""
     env = os.environ.copy()
     tools_dir = get_tools_dir()
     env["PATH"] = tools_dir + os.pathsep + env.get("PATH", "")
     if os.name == "nt":
         env["LC_ALL"] = "C.UTF-8"
+        # Arguments are already individual filenames. Cygwin's automatic glob
+        # processing also corrupts quoted paths that contain UTF-16 surrogate pairs.
+        env["CYGWIN"] = (env.get("CYGWIN", "") + " noglob").strip()
         # Cygwin ports consume POSIX-style separators; mount points such as
         # /system and option values such as --image need their original syntax.
         cmd = [cmd[0], *(arg.replace("\\", "/") for arg in cmd[1:])]
@@ -81,26 +84,71 @@ def run_cmd(cmd: List[str], cwd: Optional[str] = None, check: bool = True) -> in
         cmd,
         cwd=cwd,
         env=env,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.STDOUT,
+        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        stdin=input_stream,
+        stdout=output_stream if output_stream is not None else subprocess.PIPE,
+        stderr=subprocess.PIPE if output_stream is not None else subprocess.STDOUT,
         text=True,
         encoding="utf-8",
         errors="replace",
         bufsize=1,
     )
-    assert proc.stdout is not None
+    diagnostics = proc.stderr if output_stream is not None else proc.stdout
+    assert diagnostics is not None
     tail_lines: List[str] = []
-    for line in proc.stdout:
-        sys.stdout.write(line)
-        sys.stdout.flush()
-        if len(tail_lines) >= 40:
-            tail_lines.pop(0)
-        tail_lines.append(line)
+    with diagnostics:
+        for line in diagnostics:
+            sys.stdout.write(line)
+            sys.stdout.flush()
+            if len(tail_lines) >= 40:
+                tail_lines.pop(0)
+            tail_lines.append(line)
     rc = proc.wait()
     if check and rc != 0:
         detail = "".join(tail_lines[-10:]).strip()
         raise RuntimeError(f"命令执行失败 (退出码 {rc}): {' '.join(cmd)}" + (f"\n{detail}" if detail else ""))
     return rc
+
+
+def _run_codec(tool, options, source, destination):
+    # Open filesystem paths with Python's Unicode API. Some native codecs
+    # convert filenames to the Windows ANSI code page before opening them.
+    parent = os.path.dirname(os.path.abspath(destination))
+    with tempfile.TemporaryDirectory(prefix=".dna-codec-", dir=parent) as work:
+        temporary = os.path.join(work, "output")
+        with open(source, "rb") as src, open(temporary, "wb") as dst:
+            run_cmd([tool, *options, "-c"], input_stream=src, output_stream=dst)
+        os.replace(temporary, destination)
+
+
+def _sparse_to_raw(sources, destination):
+    tool = resolve_tool("simg2img")
+    if os.name != "nt":
+        run_cmd([tool, *sources, destination])
+        return
+    parent = os.path.dirname(os.path.abspath(destination))
+    with tempfile.TemporaryDirectory(prefix=".dna-sparse-", dir=parent) as work:
+        inputs = []
+        for index, source in enumerate(sources):
+            try:
+                name = os.path.relpath(source, work)
+            except ValueError:  # Different drive
+                name = os.path.abspath(source)
+            if name.encode("mbcs", "replace").decode("mbcs") != name:
+                # This native tool uses ANSI filenames. Keep the large sparse
+                # image on disk and give it an ASCII name for this invocation.
+                name = f"input-{index}"
+                alias = os.path.join(work, name)
+                if os.access(source, os.W_OK):
+                    try:
+                        os.link(source, alias)
+                    except OSError:
+                        shutil.copyfile(source, alias)
+                else:
+                    shutil.copyfile(source, alias)
+            inputs.append(name)
+        run_cmd([tool, *inputs, "output.img"], cwd=work)
+        os.replace(os.path.join(work, "output.img"), destination)
 
 
 def _scan_dir_metrics(path: str) -> Tuple[int, int, int, int, int]:
@@ -154,7 +202,7 @@ def get_dir_size(path: str, spare_percent: int = 1, inode_count: int = 0) -> int
 def read_info_lines(info_path: str) -> List[str]:
     if not os.path.isfile(info_path):
         return []
-    with open(info_path, "r", encoding="utf-8", errors="ignore") as f:
+    with open(info_path, "r", encoding="utf-8-sig", errors="ignore") as f:
         return [l.strip() for l in f.readlines() if l.strip()]
 
 
@@ -355,7 +403,7 @@ def extract_img_file(img_path: str, project_dir: str, delete_src: bool = False) 
     label = os.path.splitext(os.path.basename(img_path))[0]
     _reject_git_path(img_path)
     _check_partition_label(label)
-    if os.path.basename(os.path.realpath(img_path)) != os.path.basename(img_path):
+    if os.path.normcase(os.path.basename(os.path.realpath(img_path))) != os.path.normcase(os.path.basename(img_path)):
         raise ValueError(f"镜像符号链接与实际文件名不一致: {img_path}")
     img_type = gettype_mod.gettype(img_path)
     target_dir = os.path.join(decomp_dir, label)
@@ -364,7 +412,7 @@ def extract_img_file(img_path: str, project_dir: str, delete_src: bool = False) 
     if img_type == "sparse":
         print(f"> 检测到 Sparse 镜像，开始转换为 Raw: {os.path.basename(img_path)}", flush=True)
         raw_tmp = img_path + ".raw"
-        run_cmd([resolve_tool("simg2img"), img_path, raw_tmp])
+        _sparse_to_raw([img_path], raw_tmp)
         shutil.move(raw_tmp, img_path)
         img_type = gettype_mod.gettype(img_path)
         print(f"> 转换完成，识别内部格式: {img_type}", flush=True)
@@ -457,44 +505,41 @@ def command_extract(files: List[str], project_dir: str, delete_src: bool = False
             continue
         try:
             full_path = fname if os.path.isabs(fname) else os.path.join(input_dir, fname)
-
+            sources_to_delete = []
             _reject_git_path(full_path)
-            if full_path.endswith(".br"):
+            if os.path.normcase(full_path).endswith(".br"):
                 print(f"> 开始分解 BR: {os.path.basename(full_path)}", flush=True)
-                run_cmd([resolve_tool("brotli"), "-df", full_path])
                 dat_path = full_path.rsplit(".", 1)[0]
-                if not os.path.isfile(dat_path):
-                    raise RuntimeError(f"Brotli 解压失败，未生成 {dat_path}")
-                if delete_src and os.path.isfile(full_path):
-                    os.remove(full_path)
+                _run_codec(resolve_tool("brotli"), ["-d"], full_path, dat_path)
+                sources_to_delete.append(full_path)
                 full_path = dat_path
 
-            if full_path.endswith(".dat"):
-                if os.path.isfile(full_path + ".1"):
-                    print(f"> 检测到分段 DAT，正在合并: {os.path.basename(full_path)}", flush=True)
-                    with open(full_path, "ab") as dst:
-                        for idx in range(1, 100):
-                            seg = f"{full_path}.{idx}"
-                            if not os.path.isfile(seg):
-                                break
-                            with open(seg, "rb") as src_seg:
-                                shutil.copyfileobj(src_seg, dst)
-                            os.remove(seg)
-
+            if os.path.normcase(full_path).endswith(".dat"):
                 base_prefix = full_path.rsplit(".", 2)[0]
                 transfer_list = base_prefix + ".transfer.list"
                 if not os.path.isfile(transfer_list):
                     raise FileNotFoundError(f"{os.path.basename(transfer_list)} 丢失，无法完成 DAT 分解")
+                segments = []
+                for segment in glob.iglob(glob.escape(full_path) + ".*"):
+                    suffix = segment.rsplit(".", 1)[1]
+                    if re.fullmatch(r"[1-9][0-9]*", suffix):
+                        segments.append((int(suffix), segment))
+                segments.sort()
+                for expected, (number, _) in enumerate(segments, 1):
+                    if number != expected:
+                        raise ValueError(f"缺少 DAT 分段: {os.path.basename(full_path)}.{expected}")
+                segment_paths = [path for _, path in segments]
                 out_img = base_prefix + ".img"
                 print(f"> 开始分解 DAT: {os.path.basename(full_path)} -> {os.path.basename(out_img)}", flush=True)
-                sdat_mod.sdat2img(transfer_list, full_path, out_img)
-                if delete_src:
-                    for rem in (full_path, transfer_list, base_prefix + ".patch.dat"):
-                        if os.path.isfile(rem):
-                            os.remove(rem)
+                sdat_mod.sdat2img(transfer_list, full_path, out_img, segments=segment_paths)
+                sources_to_delete.extend([full_path, *segment_paths, transfer_list, base_prefix + ".patch.dat"])
                 full_path = out_img
 
             extract_img_file(full_path, project_dir, delete_src=delete_src)
+            if delete_src:
+                for source in sources_to_delete:
+                    if os.path.isfile(source):
+                        os.remove(source)
             succeeded.append(os.path.basename(fname))
         except Exception as exc:
             failed.append((os.path.basename(fname), str(exc)))
@@ -515,7 +560,7 @@ def _pack_kernel(source_dir: str, project_dir: str, out_dir: str, label: str, ra
         if os.name == "nt":
             import ramdisk_newc
             saved = Path(project_dir) / "decomp/config" / f"{label}_ramdisk.json"
-            metadata = json.loads(saved.read_text(encoding="utf-8")) if saved.is_file() else {}
+            metadata = json.loads(saved.read_text(encoding="utf-8-sig")) if saved.is_file() else {}
             if not metadata and os.path.isfile(orig_cpio) and gettype_mod.decompres(orig_cpio) == "raw":
                 metadata = ramdisk_newc.read_metadata(Path(orig_cpio))
             ramdisk_newc.pack(Path(ramdisk_dir), metadata, Path(new_cpio))
@@ -798,7 +843,7 @@ def repack_directory(
     if out_type == "br":
         newbr = newdat + ".br"
         print(f"> 开始转换: {label}.new.dat.br (压缩等级 {br_level})", flush=True)
-        run_cmd([resolve_tool("brotli"), "-q", str(br_level), "-o", newbr, "-f", newdat])
+        _run_codec(resolve_tool("brotli"), ["-q", str(br_level)], newdat, newbr)
         if os.path.isfile(newdat):
             os.remove(newdat)
         print(f"> 打包完成，文件位于：{newbr}", flush=True)
@@ -846,7 +891,7 @@ def command_lpmake(
         if itype == "sparse":
             print(f"> 转换 Sparse 镜像为 Raw: {os.path.basename(img_path)}", flush=True)
             tmp_raw = img_path + ".raw"
-            run_cmd([resolve_tool("simg2img"), img_path, tmp_raw])
+            _sparse_to_raw([img_path], tmp_raw)
             shutil.move(tmp_raw, img_path)
 
         base_name = os.path.splitext(os.path.basename(img_path))[0]
@@ -871,7 +916,7 @@ def command_lpmake(
                 btype = gettype_mod.gettype(img_b)
                 if btype == "sparse":
                     tmp_raw_b = img_b + ".raw"
-                    run_cmd([resolve_tool("simg2img"), img_b, tmp_raw_b])
+                    _sparse_to_raw([img_b], tmp_raw_b)
                     shutil.move(tmp_raw_b, img_b)
                 size_b = os.path.getsize(img_b)
                 part_args += [
@@ -961,7 +1006,7 @@ def command_img_simg(files: List[str], project_dir: str, delete_src: bool = Fals
             run_cmd([resolve_tool("img2simg"), src, actual_dst])
         elif itype == "sparse":
             print(f"> Sparse -> Raw 开始转换：{bname} <{disp_type}>", flush=True)
-            run_cmd([resolve_tool("simg2img"), src, actual_dst])
+            _sparse_to_raw([src], actual_dst)
         else:
             print(f"> 不支持转换：{bname} <{disp_type}>", flush=True)
             continue
@@ -1006,7 +1051,7 @@ def command_img_dat_br(
         if out_type == "br":
             newbr = newdat + ".br"
             print(f"> 开始转换: {label}.new.dat.br (等级 {br_level})", flush=True)
-            run_cmd([resolve_tool("brotli"), "-q", str(br_level), "-o", newbr, "-f", newdat])
+            _run_codec(resolve_tool("brotli"), ["-q", str(br_level)], newdat, newbr)
             if os.path.isfile(newdat):
                 os.remove(newdat)
             print(f"> 转换完成：{newbr}", flush=True)
@@ -1031,18 +1076,18 @@ def command_zst_img(files: List[str], project_dir: str, level: int = 3, delete_s
         bname = os.path.basename(src)
         if not os.path.isfile(src):
             raise FileNotFoundError(f"文件不存在: {src}")
-        if bname.endswith(".zst") or bname.endswith(".zstd"):
+        if os.path.normcase(bname).endswith((".zst", ".zstd")):
             stem = bname.rsplit(".", 1)[0]
-            if not stem.endswith(".img"):
+            if not os.path.normcase(stem).endswith(".img"):
                 stem += ".img"
             dst = os.path.join(out_dir, stem)
             print(f"> 开始解压 ZSTD: {bname} -> {stem}", flush=True)
-            run_cmd([zstd_bin, "-d", "-k", "-f", src, "-o", dst])
+            _run_codec(zstd_bin, ["-d"], src, dst)
             print(f"> 解压完成：{dst}", flush=True)
-        elif bname.endswith(".img"):
+        elif os.path.normcase(bname).endswith(".img"):
             dst = os.path.join(out_dir, f"{bname}.zst")
             print(f"> 开始压缩 ZSTD: {bname} (等级 {level})", flush=True)
-            run_cmd([zstd_bin, f"-{level}", "-T0", "-f", src, "-o", dst])
+            _run_codec(zstd_bin, [f"-{level}", "-T0", f"--stream-size={os.path.getsize(src)}"], src, dst)
             print(f"> 压缩完成：{dst}", flush=True)
         else:
             print(f"> 跳过不支持的文件: {bname}", flush=True)
@@ -1071,10 +1116,10 @@ def command_merge_sparse(prefixes: List[str], project_dir: str, delete_src: bool
         if not matched:
             raise FileNotFoundError(f"未找到前缀为 {prefix} 的分段文件")
         chunk_files = [p for _, p in matched]
-        out_name = prefix if prefix.endswith(".img") else f"{prefix}.img"
+        out_name = prefix if os.path.normcase(prefix).endswith(".img") else f"{prefix}.img"
         dst = os.path.join(out_dir, out_name)
         print(f"> 开始合并 {len(chunk_files)} 个 Sparse 分段到：{dst}", flush=True)
-        run_cmd([resolve_tool("simg2img")] + chunk_files + [dst])
+        _sparse_to_raw(chunk_files, dst)
         print(f"> 合并完成：{dst}", flush=True)
         if delete_src:
             for cf in chunk_files:
@@ -1100,25 +1145,25 @@ def command_scan(project_dir: str, kind: str) -> None:
     elif kind == "br":
         for name in sorted(os.listdir(input_dir)):
             full = os.path.join(input_dir, name)
-            if os.path.isfile(full) and name.endswith(".br"):
+            if os.path.isfile(full) and os.path.normcase(name).endswith(".br"):
                 items.append({"value": name, "label": name})
     elif kind == "dat":
         for name in sorted(os.listdir(input_dir)):
             full = os.path.join(input_dir, name)
-            if os.path.isfile(full) and name.endswith(".new.dat"):
+            if os.path.isfile(full) and os.path.normcase(name).endswith(".new.dat"):
                 items.append({"value": name, "label": name})
     elif kind == "img":
         for name in sorted(os.listdir(input_dir)):
             full = os.path.join(input_dir, name)
-            if os.path.isfile(full) and name.endswith(".img"):
+            if os.path.isfile(full) and os.path.normcase(name).endswith(".img"):
                 itype = gettype_mod.gettype_display(full)
                 items.append({"value": name, "label": f"{name} ({itype})", "extra": itype})
     elif kind in ("logical_in", "logical_out", "out_img"):
         scan_dir = input_dir if kind == "logical_in" else out_dir
         for name in sorted(os.listdir(scan_dir)):
             full = os.path.join(scan_dir, name)
-            if os.path.isfile(full) and name.endswith(".img"):
-                if name == "super.img":
+            if os.path.isfile(full) and os.path.normcase(name).endswith(".img"):
+                if os.path.normcase(name) == "super.img":
                     continue
                 itype = gettype_mod.gettype_display(full)
                 if not _is_logical_fs_display(itype):
@@ -1128,7 +1173,7 @@ def command_scan(project_dir: str, kind: str) -> None:
         scan_dir = input_dir if kind == "simg_in" else out_dir
         for name in sorted(os.listdir(scan_dir)):
             full = os.path.join(scan_dir, name)
-            if os.path.isfile(full) and name.endswith(".img"):
+            if os.path.isfile(full) and os.path.normcase(name).endswith(".img"):
                 itype = gettype_mod.gettype_display(full)
                 if not _is_simg_convertible_display(itype):
                     continue
@@ -1136,19 +1181,19 @@ def command_scan(project_dir: str, kind: str) -> None:
     elif kind == "super":
         for name in sorted(os.listdir(input_dir)):
             full = os.path.join(input_dir, name)
-            if os.path.isfile(full) and name.endswith(".img"):
+            if os.path.isfile(full) and os.path.normcase(name).endswith(".img"):
                 itype = gettype_mod.gettype_display(full)
-                if "super" in itype or name == "super.img":
+                if "super" in itype or os.path.normcase(name) == "super.img":
                     items.append({"value": name, "label": f"{name} ({itype})", "extra": itype})
     elif kind == "zst_img":
         for name in sorted(os.listdir(input_dir)):
             full = os.path.join(input_dir, name)
-            if os.path.isfile(full) and (name.endswith(".zst") or name.endswith(".zstd") or name.endswith(".img")):
+            if os.path.isfile(full) and os.path.normcase(name).endswith((".zst", ".zstd", ".img")):
                 items.append({"value": name, "label": name})
     elif kind == "out_zst_img":
         for name in sorted(os.listdir(out_dir)):
             full = os.path.join(out_dir, name)
-            if os.path.isfile(full) and (name.endswith(".zst") or name.endswith(".zstd") or name.endswith(".img")):
+            if os.path.isfile(full) and os.path.normcase(name).endswith((".zst", ".zstd", ".img")):
                 items.append({"value": name, "label": name})
     elif kind == "split_sparse":
         groups = {}

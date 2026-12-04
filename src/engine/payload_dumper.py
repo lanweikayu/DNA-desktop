@@ -35,7 +35,8 @@ def _decompress_zstd(data: bytes) -> bytes:
     except ImportError:
         import subprocess
         from dna_cli import resolve_tool
-        proc = subprocess.run([resolve_tool("zstd"), "-d", "-c"], input=data, capture_output=True, check=True)
+        proc = subprocess.run([resolve_tool("zstd"), "-d", "-c"], input=data, capture_output=True, check=True,
+                              creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
         return proc.stdout
 
 

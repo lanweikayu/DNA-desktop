@@ -128,10 +128,11 @@ def main(home):
             (tree / "中文").write_bytes(b"roundtrip")
             create_link("/system/中文", tree / "link")
             cfg = Path(dec, "config")
-            (cfg / "locale_fs_config").write_text("locale/中文 1001 1002 0640\n", encoding="utf-8")
-            (cfg / "locale_file_contexts").write_text("/locale/中文 u:object_r:dna_test_file:s0\n", encoding="utf-8")
+            (cfg / "locale_fs_config").write_text("locale/中文\t1001  1002 0640\n", encoding="utf-8-sig")
+            (cfg / "locale_file_contexts").write_text("/locale/中文 u:object_r:dna_test_file:s0\n", encoding="utf-8-sig")
             run_cli("repack", "locale", "--project", proj, "--fs", "f2fs", "--format", "0")
-            shutil.copy2(Path(out_d, "locale.img"), Path(inp, "locale.img"))
+            shutil.copy2(Path(out_d, "locale.img"), Path(inp, "locale.IMG"))
+            assert "locale.IMG" in [item["value"] for item in json.loads(run_cli("scan", proj, "img"))]
             run_cli("extract", "locale.img", "--project", proj)
             assert (tree / "中文").read_bytes() == b"roundtrip"
             assert read_link(tree / "link") == "/system/中文"
@@ -214,11 +215,15 @@ def main(home):
 
         print("=== [3] Verify BR / DAT Pack -> out & Full Unpack Chain input -> decomp ===")
         run_cli("repack", "sysdemo", "--project", proj, "--fs", "ext4", "--out-type", "br", "--br-level", "2")
-        for sfx in (".new.dat.br", ".transfer.list", ".patch.dat"):
-            shutil.copy2(os.path.join(out_d, f"sysdemo{sfx}"), os.path.join(inp, f"chain{sfx}"))
-        run_cli("extract", "chain.new.dat.br", "--project", proj, "--delete", "1")
+        chain = "chain.NEW.DAT.BR" if WINDOWS else "chain.new.dat.br"
+        shutil.copy2(Path(out_d, "sysdemo.new.dat.br"), Path(inp, chain))
+        for sfx in (".transfer.list", ".patch.dat"):
+            shutil.copy2(Path(out_d, f"sysdemo{sfx}"), Path(inp, f"chain{sfx}"))
+        assert chain in [item["value"] for item in json.loads(run_cli("scan", proj, "br"))]
+        run_cli("extract", chain, "--project", proj, "--delete", "1")
         assert os.path.isfile(os.path.join(dec, "chain/build.prop"))
         assert os.path.isfile(os.path.join(dec, "config/chain_fs_config"))
+        assert not list(Path(inp).glob("chain.*"))
         run_cli("repack", "sysdemo", "--project", proj, "--fs", "ext4", "--out-type", "dat")
         data = Path(out_d, "sysdemo.new.dat").read_bytes()
         split = len(data) // 2
@@ -227,6 +232,10 @@ def main(home):
         shutil.copy2(Path(out_d, "sysdemo.transfer.list"), Path(inp, "split.transfer.list"))
         run_cli("extract", "split.new.dat", "--project", proj)
         assert Path(dec, "split/build.prop").read_bytes() == Path(dec, "sysdemo/build.prop").read_bytes()
+        assert Path(inp, "split.new.dat").read_bytes() == data[:split]
+        assert Path(inp, "split.new.dat.1").read_bytes() == data[split:]
+        run_cli("extract", "split.new.dat", "--project", proj, "--delete", "1")
+        assert not list(Path(inp).glob("split.*"))
         print("  [OK] BR -> DAT -> IMG -> decomp + permissions verified.")
 
         print("=== [4] Verify Super Raw & Sparse (VAB / AB / A-only) + 0B Ignore & Naming ===")
@@ -267,9 +276,9 @@ def main(home):
             "--group", "qti_dynamic_partitions_b:133169152",
             "--partition", "system_a:none:0:qti_dynamic_partitions_a",
             "--partition", f"system_b:none:{sz_e4}:qti_dynamic_partitions_b",
-            "--image", f"system_b={os.path.join(inp, 'p_ext4.img')}",
+            "--image", "system_b=p_ext4.img",
             "-F", "--output", vab_b_super,
-        ], check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        ], cwd=inp, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         vab_b_parts = json.loads(run_cli("lpunpack-list", vab_b_super))
         assert [x["name"] for x in vab_b_parts] == ["system"], f"VAB slot-B list mismatch: {vab_b_parts}"
         run_cli("lpunpack", vab_b_super, "--project", proj)
@@ -480,5 +489,5 @@ def main(home):
 
 
 if __name__ == "__main__":
-    with tempfile.TemporaryDirectory(prefix="DNA 测试 " if WINDOWS else "dna-e2e-") as home:
+    with tempfile.TemporaryDirectory(prefix="DNA 测试 𠮷 한글 " if WINDOWS else "dna-e2e-") as home:
         main(home)

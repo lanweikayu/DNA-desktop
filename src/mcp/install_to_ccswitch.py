@@ -17,9 +17,10 @@ DEFAULT_COMMAND = str(APP_DIR / "python" / "python.exe") if os.name == "nt" else
 DEFAULT_ID = "DNA"
 LEGACY_IDS = ("dna-linux-desktop", "dna-desktop-linux")
 DEFAULT_NAME = "DNA"
+PRODUCT_NAME = "DNA-desktop-windows" if os.name == "nt" else "DNA-desktop-linux"
 DEFAULT_DESC = (
     "Android ROM unpack, repack, Super/Payload/BR/DAT/ZSTD conversion, "
-    "sandboxed project file & archive tools, and plugin runner for DNA Desktop"
+    f"sandboxed project file & archive tools, and plugin runner for {PRODUCT_NAME}"
 )
 DEFAULT_HOMEPAGE = "https://github.com/lanweikayu/DNA-desktop"
 DEFAULT_DOCS = DEFAULT_HOMEPAGE + ("/blob/windows/" if os.name == "nt" else "/blob/linux/") + "docs/MCP_GUIDE.md"
@@ -117,7 +118,7 @@ def install_to_ccswitch(
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Install DNA Desktop MCP into CC Switch")
+    parser = argparse.ArgumentParser(description=f"Install {PRODUCT_NAME} MCP into CC Switch")
     parser.add_argument("--db", default=DEFAULT_DB, help="Path to cc-switch.db")
     parser.add_argument("--command", default=DEFAULT_COMMAND, help="Path to dna-mcp executable")
     parser.add_argument(

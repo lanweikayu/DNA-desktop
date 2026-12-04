@@ -40,7 +40,7 @@ public sealed class ArchiveDocument
     public string ArchivePath { get; init; } = string.Empty;
     public ArchiveFormatKind Format { get; init; }
     public string FormatLabel { get; init; } = string.Empty;
-    public bool IsWritable => Format == ArchiveFormatKind.Zip;
+    public bool IsWritable => Format == ArchiveFormatKind.Zip && !new FileInfo(ArchivePath).IsReadOnly;
     public List<ArchiveEntryItem> AllEntries { get; init; } = new();
     public int FileCount { get; init; }
     public long TotalUncompressedBytes { get; init; }
@@ -356,20 +356,27 @@ public class ArchivePreviewService
             int count = 0;
             using var fs = new FileStream(doc.ArchivePath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
             using var zip = new ZipArchive(fs, ZipArchiveMode.Read);
-
-            foreach (var entry in zip.Entries)
+            var entries = zip.Entries.Select(entry => (Entry: entry, Name: NormalizeArchivePath(entry.FullName)))
+                .Where(item => item.Name.Length > 0 && (normalizedSelections is not { Count: > 0 } ||
+                    normalizedSelections.Any(sel => item.Name == sel || item.Name.StartsWith(sel + "/", StringComparison.Ordinal))))
+                .ToList();
+            if (OperatingSystem.IsWindows())
             {
-                var norm = NormalizeArchivePath(entry.FullName);
-                if (string.IsNullOrEmpty(norm)) continue;
-
-                if (normalizedSelections is { Count: > 0 })
+                var names = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+                foreach (var item in entries)
                 {
-                    bool matched = normalizedSelections.Any(sel =>
-                        norm.Equals(sel, StringComparison.Ordinal)
-                        || norm.StartsWith(sel + "/", StringComparison.Ordinal));
-                    if (!matched) continue;
+                    string path = "";
+                    foreach (var part in item.Name.Split('/'))
+                    {
+                        path = path.Length == 0 ? part : path + "/" + part;
+                        if (names.TryGetValue(path, out var existing) && existing != path)
+                            throw new IOException($"Windows 无法同时解压仅大小写不同的名称：{existing} / {path}。请分别选择条目并解压到不同目录。");
+                        names[path] = path;
+                    }
                 }
-
+            }
+            foreach (var (entry, norm) in entries)
+            {
                 var targetPath = Path.GetFullPath(Path.Combine(safeDest, norm));
                 if (norm.Split('/').Any(part => !AppPaths.IsValidName(part)) ||
                     !targetPath.StartsWith(fullDestRoot, AppPaths.PathComparison) ||

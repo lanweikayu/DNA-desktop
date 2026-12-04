@@ -28,6 +28,8 @@ from datetime import datetime
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 SERVER_NAME = "DNA"
+PRODUCT_NAME = "DNA-desktop-windows" if os.name == "nt" else "DNA-desktop-linux"
+CHILD_PROCESS_FLAGS = subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0
 SERVER_VERSION = "1.0.0"
 SUPPORTED_PROTOCOLS = ("2025-03-26", "2024-11-05", "2024-10-07")
 
@@ -212,7 +214,7 @@ def load_settings() -> Dict[str, Any]:
     merged = dict(DEFAULT_SETTINGS)
     if os.path.isfile(SETTINGS_FILE):
         try:
-            with open(SETTINGS_FILE, "r", encoding="utf-8") as f:
+            with open(SETTINGS_FILE, "r", encoding="utf-8-sig") as f:
                 data = json.load(f)
             if isinstance(data, dict):
                 merged.update(data)
@@ -313,6 +315,7 @@ def run_dna_cli(args: List[str], timeout_sec: int = 1800) -> Tuple[int, str, str
     cmd = [sys.executable, "-u", engine] + args
     proc = subprocess.run(
         cmd,
+        creationflags=CHILD_PROCESS_FLAGS,
         env=env,
         stdin=subprocess.DEVNULL,
         stdout=subprocess.PIPE,
@@ -461,12 +464,17 @@ def tool_create_project(args: Dict[str, Any]) -> Any:
     raw = str(args.get("name", "")).strip()
     if not raw:
         raise ValueError("Project name cannot be empty")
-    if not re.match(r"^[A-Za-z0-9._-]+$", raw):
+    if os.name == "nt":
+        if "/" in raw or "\\" in raw or ".." in raw or raw in (".", "DNA_") or os.path.isreserved(raw):
+            raise ValueError(f"Invalid Windows project name: {raw}")
+    elif not re.fullmatch(r"[A-Za-z0-9._-]+", raw):
         raise ValueError("Project name may only contain letters, digits, '.', '_', '-'")
     proj_name = raw if raw.startswith("DNA_") else f"DNA_{raw}"
     proj_path = resolve_dna_path(os.path.join(DNA_ROOT, proj_name))
-    if os.path.lexists(proj_path):
-        raise FileExistsError(f"Project already exists (duplicates not allowed): {proj_name}")
+    try:
+        os.mkdir(proj_path)
+    except FileExistsError:
+        raise FileExistsError(f"Project already exists (duplicates not allowed): {proj_name}") from None
     os.makedirs(os.path.join(proj_path, "input"), exist_ok=True)
     os.makedirs(os.path.join(proj_path, "decomp", "config"), exist_ok=True)
     os.makedirs(os.path.join(proj_path, "out"), exist_ok=True)
@@ -1065,6 +1073,31 @@ def tool_file_manage(args: Dict[str, Any]) -> Any:
     return {"action": "copy", "source": src, "destination": dst}
 
 
+def _archive_destinations(dest, items):
+    """Exclude unsafe entries before checking for name collisions or writing files."""
+    from archive_tar import check_windows_archive_names
+    root = os.path.realpath(dest)
+    selected = []
+    skipped = 0
+    for item, name, directory, allowed in items:
+        norm = os.path.normpath(name).lstrip("/\\")
+        if not allowed or not norm or norm == "." or norm.startswith("..") or _invalid_relative(name):
+            skipped += 1
+            continue
+        target = os.path.abspath(os.path.join(root, norm))
+        try:
+            safe = (_within(root, os.path.realpath(target))
+                    and _is_inside_dna(target, follow_final_symlink=False) and not _link(target))
+        except ValueError:
+            safe = False
+        if safe:
+            selected.append((item, norm, target, directory))
+        else:
+            skipped += 1
+    check_windows_archive_names(norm.replace(os.sep, "/") for _, norm, _, _ in selected)
+    return selected, skipped
+
+
 def tool_archive_inspect(args: Dict[str, Any]) -> Any:
     fp = resolve_dna_path(str(args.get("path", "")))
     if not os.path.isfile(fp):
@@ -1104,35 +1137,15 @@ def tool_archive_inspect(args: Dict[str, Any]) -> Any:
                 }
             if action == "extract":
                 dest = resolve_dna_path(str(extract_to or os.path.dirname(fp)))
-                os.makedirs(dest, exist_ok=True)
                 infos = [zf.getinfo(entry_name)] if entry_name else zf.infolist()
                 extracted = []
-                skipped_unsafe = 0
-                dest_real = os.path.realpath(dest)
-                for info in infos:
-                    # Block symlink entries in ZIP archives
-                    mode = info.external_attr >> 16
-                    if stat.S_ISLNK(mode):
-                        skipped_unsafe += 1
-                        continue
-                    norm = os.path.normpath(info.filename).lstrip("/\\")
-                    if not norm or norm == "." or norm.startswith("..") or _invalid_relative(info.filename):
-                        skipped_unsafe += 1
-                        continue
-                    out_p = os.path.abspath(os.path.join(dest_real, norm))
-                    try:
-                        if not _within(dest_real, os.path.realpath(out_p)) or not _is_inside_dna(out_p, follow_final_symlink=False):
-                            skipped_unsafe += 1
-                            continue
-                    except ValueError:
-                        skipped_unsafe += 1
-                        continue
-                    if info.is_dir():
+                selected, skipped_unsafe = _archive_destinations(dest, (
+                    (i, i.filename, i.is_dir(), not stat.S_ISLNK(i.external_attr >> 16)) for i in infos))
+                os.makedirs(dest, exist_ok=True)
+                for info, _, out_p, directory in selected:
+                    if directory:
                         os.makedirs(out_p, exist_ok=True)
                     else:
-                        if _link(out_p):
-                            skipped_unsafe += 1
-                            continue
                         os.makedirs(os.path.dirname(out_p), exist_ok=True)
                         with zf.open(info, "r") as src_f, open(out_p, "wb") as dst_f:
                             shutil.copyfileobj(src_f, dst_f)
@@ -1168,36 +1181,21 @@ def tool_archive_inspect(args: Dict[str, Any]) -> Any:
                 return {"archive": fp, "entry": entry_name, "size_bytes": len(data), "content": data.decode("utf-8", errors="replace")}
             if action == "extract":
                 dest = resolve_dna_path(str(extract_to or os.path.dirname(fp)))
-                os.makedirs(dest, exist_ok=True)
-                dest_real = os.path.realpath(dest)
                 members = [tf.getmember(entry_name)] if entry_name else tf.getmembers()
                 extracted = []
-                skipped_unsafe = 0
-                for m in members:
-                    if not (m.isfile() or m.isdir()):
-                        skipped_unsafe += 1
-                        continue
-                    norm = os.path.normpath(m.name).lstrip("/\\")
-                    if not norm or norm == "." or norm.startswith("..") or _invalid_relative(m.name):
-                        skipped_unsafe += 1
-                        continue
-                    out_p = os.path.abspath(os.path.join(dest_real, norm))
-                    try:
-                        if not _within(dest_real, os.path.realpath(out_p)) or not _is_inside_dna(out_p, follow_final_symlink=False):
-                            skipped_unsafe += 1
-                            continue
-                    except ValueError:
-                        skipped_unsafe += 1
-                        continue
-                    if m.isdir():
+                selected, skipped_unsafe = _archive_destinations(dest, (
+                    (m, m.name, m.isdir(), m.isfile() or m.isdir()) for m in members))
+                os.makedirs(dest, exist_ok=True)
+                for m, _, out_p, directory in selected:
+                    if directory:
                         os.makedirs(out_p, exist_ok=True)
                     else:
                         fobj = tf.extractfile(m)
-                        if fobj is None or _link(out_p):
+                        if fobj is None:
                             skipped_unsafe += 1
                             continue
                         os.makedirs(os.path.dirname(out_p), exist_ok=True)
-                        with open(out_p, "wb") as dst_f:
+                        with fobj, open(out_p, "wb") as dst_f:
                             shutil.copyfileobj(fobj, dst_f)
                         extracted.append(out_p)
                 return {
@@ -1237,7 +1235,7 @@ def _discover_plugins() -> List[Dict[str, Any]]:
             if os.path.lexists(pjson):
                 if _link(pjson) or not os.path.isfile(pjson):
                     continue
-                with open(pjson, encoding="utf-8") as f:
+                with open(pjson, encoding="utf-8-sig") as f:
                     meta = json.load(f)
                 if (not isinstance(meta, dict) or "inline_command" in meta
                         or meta.get("interpreter", "python3") != "python3"):
@@ -1316,6 +1314,7 @@ def tool_run_plugin(args: Dict[str, Any]) -> Any:
     proc = subprocess.run(
         cmd,
         cwd=match["dir"],
+        creationflags=CHILD_PROCESS_FLAGS,
         env=env,
         stdin=subprocess.DEVNULL,
         stdout=subprocess.PIPE,
@@ -1395,8 +1394,11 @@ def tool_decomp_versions(args: Dict[str, Any]) -> Any:
         raise ValueError("Expected a local decomp directory in the selected project")
     # Use the engine shipped with *this* MCP installation, never a script from the project.
     engine = os.path.abspath(os.path.join(SCRIPT_DIR, "..", "engine", "decomp_versions.py"))
-    proc = subprocess.run([sys.executable, engine, tree, action], input=json.dumps(options),
-                          capture_output=True, text=True, encoding="utf-8", env=dict(os.environ, PYTHONIOENCODING="utf-8", PYTHONUTF8="1"), timeout=1800)
+    proc = subprocess.run(
+        [sys.executable, engine, tree, action], input=json.dumps(options), creationflags=CHILD_PROCESS_FLAGS,
+        capture_output=True, text=True, encoding="utf-8",
+        env=dict(os.environ, PYTHONIOENCODING="utf-8", PYTHONUTF8="1"), timeout=1800,
+    )
     try:
         result = json.loads(proc.stdout)
     except ValueError:
@@ -1885,7 +1887,7 @@ TOOL_HANDLERS: Dict[str, Callable[[Dict[str, Any]], Any]] = {
 RESOURCES = [
     {
         "uri": "dna://settings",
-        "name": "DNA-desktop Settings",
+        "name": f"{PRODUCT_NAME} Settings",
         "description": "Current ~/.DNA/settings.json configuration.",
         "mimeType": "application/json",
     },
@@ -1997,8 +1999,8 @@ def handle_request(req: Any) -> None:
             },
             "serverInfo": {"name": SERVER_NAME, "version": SERVER_VERSION},
             "instructions": (
-                "DNA-desktop MCP server for Android ROM image unpacking, repacking, "
-                "Super/Payload/BR/DAT/ZSTD conversion, sandboxed the configured projects root file & prop editing, "
+                f"{PRODUCT_NAME} MCP server for Android ROM image unpacking, repacking, "
+                "Super/Payload/BR/DAT/ZSTD conversion, project file and prop editing, "
                 "archive inspection, and plugin execution. All project operations live under the configured workspace (DNA_* projects) "
                 "(input/, decomp/, out/)."
             ),

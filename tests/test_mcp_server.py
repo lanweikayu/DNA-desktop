@@ -92,7 +92,8 @@ def main():
         cmd = [sys.executable, source] if source else ["/usr/local/bin/dna-mcp"]
     assert os.path.isfile(cmd[0]) and os.access(cmd[0], os.X_OK), f"Missing {cmd[0]}"
     c = McpClient(cmd)
-    proj_name = "DNA_mcp_e2e_test"
+    project_suffix = "固件 MCP 测试" if os.name == "nt" else "mcp_e2e_test"
+    proj_name = "DNA_" + project_suffix
     settings_file = os.path.expanduser("~/.DNA/settings.json")
     saved_settings = open(settings_file, "r", encoding="utf-8").read() if os.path.isfile(settings_file) else None
     temp_plugin_dir = os.path.expanduser("~/.DNA/plugins/_mcp_e2e_tmp_plugin")
@@ -148,8 +149,12 @@ def main():
         print(f"  [OK] [3/8] All {len(tools)} tool schemas & 3 resources verified")
 
         # 4. Settings get/update/restore (strict bool & clamp checks)
+        with open(settings_file, "w", encoding="utf-8-sig") as f:
+            json.dump({"Theme": "Light", "Ext4SparePercent": 6}, f)
         err, txt = c.call_tool("dna_get_settings")
-        assert not err and "Ext4SparePercent" in json.loads(txt)["settings"]
+        assert not err
+        initial = json.loads(txt)["settings"]
+        assert initial["Theme"] == "Light" and initial["Ext4SparePercent"] == 6
         err, txt = c.call_tool("dna_update_settings", {"Ext4SparePercent": 4, "CreateTextBackup": "false"})
         assert not err
         st = json.loads(txt)["settings"]
@@ -158,10 +163,10 @@ def main():
 
         # 5. Project lifecycle, file manager, text read/write/edit/.bak, sandbox & symlink escape protection
         c.call_tool("dna_delete_project", {"project": proj_name, "confirm": True})
-        err, txt = c.call_tool("dna_create_project", {"name": "mcp_e2e_test"})
+        err, txt = c.call_tool("dna_create_project", {"name": project_suffix})
         assert not err, txt
         proj_path = json.loads(txt)["path"]
-        err_dup, _ = c.call_tool("dna_create_project", {"name": "mcp_e2e_test"})
+        err_dup, _ = c.call_tool("dna_create_project", {"name": project_suffix})
         assert err_dup
 
         prop_rel = f"{proj_name}/decomp/demo/build.prop"
@@ -226,6 +231,30 @@ def main():
         assert not err and "hello tar" in json.loads(txt)["content"], txt
         err, txt = c.call_tool("dna_archive_inspect", {"path": tar_path, "action": "extract", "extract_to": f"{proj_name}/out/tar_ext"})
         assert not err and os.path.isfile(os.path.join(proj_path, "out/tar_ext/conf/test.conf")), txt
+        if os.name == "nt":
+            for fmt in ("zip", "tar"):
+                case_archive = os.path.join(proj_path, "input", "case." + fmt)
+                safe_name = "Settings/文件.txt"
+                other = "settings/文件.txt"
+                if fmt == "zip":
+                    with zipfile.ZipFile(case_archive, "w") as zf:
+                        for name in (safe_name, other):
+                            zf.writestr(name, name.encode("utf-8"))
+                else:
+                    with tarfile.open(case_archive, "w") as tf:
+                        for name in (safe_name, other):
+                            data = name.encode("utf-8")
+                            member = tarfile.TarInfo(name)
+                            member.size = len(data)
+                            tf.addfile(member, io.BytesIO(data))
+                case_dest = os.path.join(proj_path, "out", fmt + "-case")
+                extract = {"path": case_archive, "action": "extract", "extract_to": case_dest}
+                err, txt = c.call_tool("dna_archive_inspect", extract)
+                assert err and "大小写" in txt and not os.path.exists(case_dest), txt
+                err, txt = c.call_tool("dna_archive_inspect", dict(extract, entry=other))
+                assert not err and json.loads(txt)["extracted_count"] == 1, txt
+                with open(os.path.join(case_dest, other), encoding="utf-8") as item:
+                    assert item.read() == other
         print("  [OK] [6/8] Archive inspect (APK/ZIP-Slip protection & TAR read/extract) verified")
 
         # 7. Full ROM pipeline via MCP tools + binary read guard + plugin runner
@@ -260,7 +289,7 @@ def main():
         assert not err and os.path.isfile(out_img) and os.path.isfile(out_img + ".zst"), "delete_source='false' MUST NOT delete demo.img!"
         # Temporary plugin execution test
         os.makedirs(temp_plugin_dir, exist_ok=True)
-        with open(os.path.join(temp_plugin_dir, "plugin.json"), "w") as f:
+        with open(os.path.join(temp_plugin_dir, "plugin.json"), "w", encoding="utf-8-sig") as f:
             json.dump({"id": "_mcp_e2e_tmp_plugin", "name": "MCP E2E Plugin", "parameters": [{"name": "CUSTOM_ARG"}]}, f)
         with open(os.path.join(temp_plugin_dir, "run.py"), "w") as f:
             f.write("import os\nprint('PLUGIN_OK:' + os.environ['DNA_PROJECT_NAME'] + ':' + os.environ['CUSTOM_ARG'])\n")

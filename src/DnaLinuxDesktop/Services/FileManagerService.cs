@@ -266,20 +266,7 @@ public class FileManagerService
             if (!IsInsideRoot(full) || full.Equals(RootDir, AppPaths.PathComparison))
                 throw new UnauthorizedAccessException($"拒绝删除受保护路径: {full}");
 
-            var fsi = Directory.Exists(full) ? (FileSystemInfo)new DirectoryInfo(full) : new FileInfo(full);
-            if (fsi.LinkTarget != null)
-            {
-                if ((fsi.Attributes & FileAttributes.Directory) != 0) Directory.Delete(full, false);
-                else File.Delete(full);
-            }
-            else if (Directory.Exists(full))
-            {
-                ProjectService.DeleteDirectorySafe(full);
-            }
-            else if (File.Exists(full))
-            {
-                File.Delete(full);
-            }
+            DeleteExistingTarget(full);
             TerminalLogService.Instance.Success($"[文件管理] 已删除: {full}");
         }
     }
@@ -323,6 +310,7 @@ public class FileManagerService
         }
         else if (File.Exists(dest))
         {
+            ProjectService.ClearReadOnly(dest);
             File.Delete(dest);
         }
     }

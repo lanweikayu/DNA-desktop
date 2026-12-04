@@ -122,15 +122,34 @@ public class PluginService
             destDir.StartsWith(sourceDir + Path.DirectorySeparatorChar, AppPaths.PathComparison) ||
             sourceDir.StartsWith(destDir + Path.DirectorySeparatorChar, AppPaths.PathComparison))
             return (false, "插件源目录和安装目录不能重叠");
+        var stage = Path.Combine(AppPaths.ConfigDir, $".plugin-stage-{Guid.NewGuid():N}");
+        var previous = Path.Combine(AppPaths.ConfigDir, $".plugin-backup-{Guid.NewGuid():N}");
         try
         {
-            ReadPlugin(sourceDir); // Validate before replacing an installed plugin.
-            if (Directory.Exists(destDir)) ProjectService.DeleteDirectorySafe(destDir);
-            CopyDirectoryRecursive(sourceDir, destDir);
+            if (new DirectoryInfo(sourceDir).LinkTarget != null) throw new InvalidDataException("插件目录不能是符号链接");
+            ReadPlugin(sourceDir);
+            CopyDirectoryRecursive(sourceDir, stage);
+            ReadPlugin(stage);
+            if (Directory.Exists(destDir)) Directory.Move(destDir, previous);
+            try { Directory.Move(stage, destDir); }
+            catch
+            {
+                if (Directory.Exists(previous) && !Directory.Exists(destDir)) Directory.Move(previous, destDir);
+                throw;
+            }
+            CleanupInstallDirectory(previous);
             TerminalLogService.Instance.Success($"已安装插件: {folderName} -> {destDir}");
             return (true, $"插件 {folderName} 安装成功");
         }
         catch (Exception ex) { return (false, $"插件安装失败: {ex.Message}"); }
+        finally { CleanupInstallDirectory(stage); }
+    }
+
+    private static void CleanupInstallDirectory(string path)
+    {
+        try { if (Directory.Exists(path)) ProjectService.DeleteDirectorySafe(path); }
+        catch (IOException ex) { TerminalLogService.Instance.Warn($"未能清除插件安装临时目录 {path}: {ex.Message}"); }
+        catch (UnauthorizedAccessException ex) { TerminalLogService.Instance.Warn($"未能清除插件安装临时目录 {path}: {ex.Message}"); }
     }
 
     public int DeletePlugins(IEnumerable<string> folderNames)
@@ -232,7 +251,7 @@ public class PluginService
         }
         finally
         {
-            log.EndTask();
+            log.EndTask(ct);
         }
     }
 

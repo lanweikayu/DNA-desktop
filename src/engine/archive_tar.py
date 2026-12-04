@@ -28,11 +28,28 @@ def inspect(archive):
     json.dump(entries, sys.stdout)
 
 
+def check_windows_archive_names(names):
+    """Validate selected, normalized archive paths before any extraction writes."""
+    if os.name == "nt":
+        spellings = {}
+        for name in names:
+            path = ""
+            for part in name.split("/"):
+                path = f"{path}/{part}" if path else part
+                existing = spellings.setdefault(os.path.normcase(path), path)
+                if existing != path:
+                    raise ValueError(f"Windows 无法同时解压仅大小写不同的名称：{existing} / {path}。请分别选择条目并解压到不同目录。")
+
+
 def extract(archive, dest, selected):
+    def chosen(name):
+        return name and (not selected or any(name == choice or name.startswith(choice + "/") for choice in selected))
+
+    check_windows_archive_names(name for member in archive if chosen(name := member_path(member)))
     count = 0
     for member in archive:
         name = member_path(member)
-        if not name or (selected and not any(name == choice or name.startswith(choice + "/") for choice in selected)):
+        if not chosen(name):
             continue
         output = dest / name
         if not output.resolve().is_relative_to(dest) or output.is_symlink() or output.is_junction():

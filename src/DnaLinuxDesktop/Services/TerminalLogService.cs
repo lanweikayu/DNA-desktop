@@ -184,10 +184,11 @@ public partial class TerminalLogService : ObservableObject
         }
     }
 
-    public void EndTask()
+    public void EndTask(CancellationToken task)
     {
         lock (_stateLock)
         {
+            if (_activeCts == null || _activeCts.Token != task) return;
             _activeCts?.Dispose();
             _activeCts = null;
             Dispatcher.UIThread.Post(() => IsBusy = false);

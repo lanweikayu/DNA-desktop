@@ -59,7 +59,8 @@ class History:
                '-c', 'user.name=DNA Local History', '-c', 'user.email=local@dna.invalid',
                '-c', 'commit.gpgSign=false', '-c', 'core.looseCompression=1',
                '-c', 'core.autocrlf=false', '-c', 'core.longpaths=true', *args]
-        r = subprocess.run(cmd, input=data or b'', cwd=self.root, env=self.env, capture_output=True)
+        r = subprocess.run(cmd, input=data or b'', cwd=self.root, env=self.env, capture_output=True,
+                           creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
         if check and r.returncode:
             raise VersionError(text(r.stderr or r.stdout).strip()[:4096] or 'Git operation failed')
         return r.stdout if check else r
@@ -81,7 +82,8 @@ class History:
                 'Linked repositories and external object stores are not supported')
         # Parse without reading includes or using this repository's config as configuration.
         config = subprocess.run([self.executable,'config','--no-includes','--file',str(self.meta/'config'),'-z','--list'],
-                                cwd=self.root.anchor, env=self.env, check=True, capture_output=True).stdout
+                                cwd=self.root.anchor, env=self.env, check=True, capture_output=True,
+                                creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0)).stdout
         allowed = {b'core.repositoryformatversion\n0', b'core.filemode\ntrue', b'core.bare\nfalse', b'core.logallrefupdates\ntrue'}
         if os.name == 'nt':
             allowed.update([b'core.filemode\nfalse', b'core.ignorecase\ntrue', b'core.symlinks\nfalse'])

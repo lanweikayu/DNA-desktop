@@ -1,10 +1,19 @@
+[CmdletBinding(DefaultParameterSetName = 'Installer')]
 param(
+    [Parameter(ParameterSetName = 'Installed', Mandatory)]
     [string]$AppDir,
-    [string]$Dotnet = 'dotnet'
+    [string]$Dotnet = 'dotnet',
+    [Parameter(ParameterSetName = 'Installer')]
+    [string]$Msi = (Join-Path $PSScriptRoot '../artifacts/DNA-desktop-windows-x64.msi')
 )
 $ErrorActionPreference = 'Stop'
 $repo = Split-Path $PSScriptRoot -Parent
 $Dotnet = (Get-Command $Dotnet -ErrorAction Stop).Source
+if ($AppDir) {
+    $AppDir = (Resolve-Path -LiteralPath $AppDir).Path
+} else {
+    $Msi = (Resolve-Path -LiteralPath $Msi).Path
+}
 $scratch = New-Item -ItemType Directory (Join-Path ([IO.Path]::GetTempPath()) ("dna-win-tests-" + [guid]::NewGuid()))
 $envNames = 'DNA_TEST_APP_DIR', 'DNA_PYTHON', 'DNA_TOOLS_DIR', 'DNA_HOME', 'DNA_ENGINE', 'DNA_MCP_SERVER', 'PYTHONUTF8', 'PYTHONIOENCODING', 'PATH'
 $previous = @{}
@@ -18,9 +27,15 @@ function Invoke-Test([string]$Executable, [string[]]$Arguments) {
 Push-Location -LiteralPath $repo
 try {
     if (!$AppDir) {
-        Add-Type -AssemblyName System.IO.Compression.FileSystem
-        $AppDir = Join-Path $scratch.FullName 'app'
-        [IO.Compression.ZipFile]::ExtractToDirectory("$repo/artifacts/DNA-desktop-windows-x64.zip", $AppDir)
+        $image = Join-Path $scratch.FullName 'MSI image'
+        $log = Join-Path $scratch.FullName 'msiexec.log'
+        $arguments = '/a "{0}" /qn /norestart TARGETDIR="{1}" /l*v "{2}"' -f $Msi, $image, $log
+        $process = Start-Process msiexec.exe -ArgumentList $arguments -Wait -PassThru -WindowStyle Hidden
+        if ($process.ExitCode -ne 0) {
+            if (Test-Path -LiteralPath $log) { Get-Content -LiteralPath $log -Tail 30 | Out-Host }
+            throw "MSI administrative installation failed ($($process.ExitCode)): $Msi"
+        }
+        $AppDir = Join-Path $image 'PFiles64/DNA Desktop'
     }
     $app = (Resolve-Path -LiteralPath $AppDir).Path
     $python = Join-Path $app 'python/python.exe'
@@ -33,6 +48,16 @@ try {
     $env:PYTHONUTF8 = '1'
     $env:PYTHONIOENCODING = 'utf-8'
     $env:PATH = "$app/git/cmd;$env:PATH"
+    foreach ($document in 'README.md', 'docs/DEVELOPMENT.md', 'docs/PLUGIN_GUIDE.md', 'docs/MCP_GUIDE.md') {
+        if ((Get-FileHash -LiteralPath "$app/$document").Hash -ne (Get-FileHash -LiteralPath "$repo/$document").Hash) {
+            throw "Packaged document differs from source: $document"
+        }
+    }
+    $reply = '{"jsonrpc":"2.0","id":1,"method":"ping"}' | & "$app/dna-mcp.cmd"
+    $response = $reply | ConvertFrom-Json
+    if ($LASTEXITCODE -ne 0 -or $response.id -ne 1 -or $null -eq $response.result) {
+        throw "Packaged dna-mcp.cmd failed its stdio check: $reply"
+    }
     Invoke-Test $python @('-B', '-s', '-m', 'unittest', 'discover', '-s', 'tests')
     Invoke-Test $python @('-B', '-s', 'tests/test_version_package.py', $app)
     Invoke-Test $python @('-B', '-s', 'tests/run_e2e_tests.py')

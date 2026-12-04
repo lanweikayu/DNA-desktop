@@ -22,11 +22,32 @@ jobs:
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: 10.0.x
-      - name: Build native installer and portable ZIP
+      - name: Build native MSI installer
         run: ./packaging/build_windows.ps1
-      - name: Verify packaged engine, desktop and MCP
-        run: ./tests/test_windows.ps1
+      - name: Install and test the MSI
+        shell: pwsh
+        run: |
+          $msi = (Resolve-Path artifacts/DNA-desktop-windows-x64.msi).Path
+          $app = Join-Path $env:ProgramFiles 'DNA Desktop'
+          $menu = Join-Path ([Environment]::GetFolderPath('CommonPrograms')) 'DNA-desktop-windows.lnk'
+          function Test-CommandPath {
+              $entries = [Environment]::GetEnvironmentVariable('Path', 'Machine') -split ';'
+              return ($entries.TrimEnd('\') -contains $app)
+          }
+          $install = Start-Process msiexec.exe -ArgumentList "/i `"$msi`" /qn /norestart" -Wait -PassThru -WindowStyle Hidden
+          if ($install.ExitCode -ne 0) { throw "MSI install failed ($($install.ExitCode))" }
+          try {
+              if (!(Test-Path -LiteralPath $menu) -or !(Test-CommandPath)) { throw 'Missing Start menu or PATH entry' }
+              ./tests/test_windows.ps1 -AppDir $app
+          } finally {
+              $remove = Start-Process msiexec.exe -ArgumentList "/x `"$msi`" /qn /norestart" -Wait -PassThru -WindowStyle Hidden
+              if ($remove.ExitCode -ne 0) { throw "MSI uninstall failed ($($remove.ExitCode))" }
+              if ((Test-Path -LiteralPath "$app/DNA.exe") -or (Test-Path -LiteralPath $menu) -or (Test-CommandPath)) {
+                  throw 'MSI uninstall left an executable, Start menu shortcut or PATH entry'
+              }
+          }
       - uses: actions/upload-artifact@v4
         with:
           name: DNA-desktop-windows-x64
-          path: artifacts/*
+          path: artifacts/DNA-desktop-windows-x64.msi
+          if-no-files-found: error

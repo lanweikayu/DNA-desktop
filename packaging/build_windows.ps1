@@ -1,7 +1,4 @@
-param(
-    [string]$Dotnet = 'dotnet',
-    [switch]$PortableOnly
-)
+param([string]$Dotnet = 'dotnet')
 $ErrorActionPreference = 'Stop'
 $repo = Split-Path $PSScriptRoot -Parent
 $stage = New-Item -ItemType Directory -Force "$PSScriptRoot/stage"
@@ -27,24 +24,17 @@ try {
     & "$PSScriptRoot/prepare_windows_tools.ps1" -Destination (Join-Path $app tools)
     & "$app/python/python.exe" -B -s -X utf8 "$app/engine/dna_cli.py" --help | Out-Null
     if ($LASTEXITCODE -ne 0) { throw 'Packaged engine failed to start' }
-    $name = 'DNA-desktop-windows-x64'
-    if (!$PortableOnly) {
-        $wixDir = Join-Path $stage.FullName 'wix'
-        $wix = Join-Path $wixDir 'wix.exe'
-        if (!(Test-Path -LiteralPath $wix)) {
-            & $Dotnet tool install wix --version 5.0.2 --tool-path $wixDir
-            if ($LASTEXITCODE -ne 0) { throw 'WiX installation failed' }
-        }
-        & $wix build "$PSScriptRoot/DNA.wxs" -arch x64 -d "Version=$version" -d "AppDir=$app" -intermediateFolder "$build/wix" -pdbtype none -o "$build/$name.msi"
-        if ($LASTEXITCODE -ne 0) { throw 'MSI build failed' }
+    $wixDir = Join-Path $stage.FullName 'wix'
+    $wix = Join-Path $wixDir 'wix.exe'
+    if (!(Test-Path -LiteralPath $wix)) {
+        & $Dotnet tool install wix --version 5.0.2 --tool-path $wixDir
+        if ($LASTEXITCODE -ne 0) { throw 'WiX installation failed' }
     }
-    Add-Type -AssemblyName System.IO.Compression.FileSystem
-    [IO.Compression.ZipFile]::CreateFromDirectory($app, "$build/$name.zip")
-    $archives = Get-ChildItem -LiteralPath $build.FullName -File
-    foreach ($item in $archives) {
-        Move-Item -LiteralPath $item.FullName -Destination (Join-Path $output.FullName $item.Name) -Force
-        Get-FileHash -LiteralPath (Join-Path $output.FullName $item.Name)
-    }
+    $msi = 'DNA-desktop-windows-x64.msi'
+    & $wix build "$PSScriptRoot/DNA.wxs" -arch x64 -d "Version=$version" -d "AppDir=$app" -intermediateFolder "$build/wix" -pdbtype none -o "$build/$msi"
+    if ($LASTEXITCODE -ne 0) { throw 'MSI build failed' }
+    Move-Item -LiteralPath "$build/$msi" -Destination "$output/$msi" -Force
+    Get-FileHash -LiteralPath "$output/$msi"
 } finally {
     # Only remove the unique build directory created by this invocation.
     $actual = (Resolve-Path -LiteralPath $build.FullName).Path

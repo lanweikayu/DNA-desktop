@@ -318,7 +318,8 @@ class BlockImageDiff:
                 cmd.extend([src_path, tgt_path, patch_path])
 
             # Use subprocess.run for better control and error capturing
-            process = subprocess.run(cmd, capture_output=True, text=False, check=False)
+            process = subprocess.run(cmd, capture_output=True, text=False, check=False,
+                                     creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
 
             if process.returncode != 0:
                 error_output = process.stderr.decode(errors='replace') if process.stderr else "No stderr output."
