@@ -2,10 +2,10 @@
   "id": "rom-info-inspector",
   "name": "ROM 工程信息检测",
   "version": "1.0.0",
-  "author": "DNA-linux-desktop",
+  "author": "DNA-desktop-linux",
   "description": "扫描当前工程目录中的镜像文件类型、已解包分区及 build.prop 关键信息。",
-  "entry": "run.sh",
-  "interpreter": "bash",
+  "entry": "run.py",
+  "interpreter": "python3",
   "parameters": [
     {
       "name": "SHOW_BUILD_PROP",

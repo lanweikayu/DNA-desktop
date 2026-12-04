@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Register DNA-linux-desktop MCP server into CC Switch (~/.cc-switch/cc-switch.db).
+Register DNA-desktop-linux MCP server into CC Switch (~/.cc-switch/cc-switch.db).
 Safely backs up cc-switch.db before updating and verifies SQLite integrity.
 """
 import argparse
@@ -13,15 +13,16 @@ import sys
 
 DEFAULT_DB = os.path.expanduser("~/.cc-switch/cc-switch.db")
 DEFAULT_COMMAND = "/usr/local/bin/dna-mcp"
-DEFAULT_ID = "dna-linux-desktop"
-DEFAULT_NAME = "DNA-linux-desktop"
+DEFAULT_ID = "dna-desktop-linux"
+LEGACY_ID = "dna-linux-desktop"
+DEFAULT_NAME = "DNA-desktop-linux"
 DEFAULT_DESC = (
     "Android ROM unpack, repack, Super/Payload/BR/DAT/ZSTD conversion, "
-    "sandboxed ~/DNA file & archive tools, and plugin runner for DNA-linux-desktop"
+    "sandboxed ~/DNA file & archive tools, and plugin runner for DNA-desktop-linux"
 )
-DEFAULT_HOMEPAGE = "https://github.com/lanweikayu/DNA-linux-desktop"
-DEFAULT_DOCS = "https://github.com/lanweikayu/DNA-linux-desktop/blob/main/docs/MCP_GUIDE.md"
-DEFAULT_TAGS = ["android", "rom", "dna-linux-desktop", "unpack", "repack"]
+DEFAULT_HOMEPAGE = "https://github.com/lanweikayu/DNA-desktop-linux"
+DEFAULT_DOCS = "https://github.com/lanweikayu/DNA-desktop-linux/blob/main/docs/MCP_GUIDE.md"
+DEFAULT_TAGS = ["android", "rom", "dna-desktop-linux", "unpack", "repack"]
 
 
 def install_to_ccswitch(
@@ -60,6 +61,13 @@ def install_to_ccswitch(
         cols = [row[1] for row in cur.execute("PRAGMA table_info(mcp_servers)").fetchall()]
         if not cols:
             raise RuntimeError("Table 'mcp_servers' not found in CC Switch database")
+
+        # Client tool namespaces use the registration key. Keep old registrations usable.
+        if server_id == DEFAULT_ID:
+            ids = {r[0] for r in cur.execute("SELECT id FROM mcp_servers WHERE id IN (?, ?)",
+                                             (DEFAULT_ID, LEGACY_ID))}
+            if LEGACY_ID in ids and DEFAULT_ID not in ids:
+                server_id = LEGACY_ID
 
         enabled_cols = [c for c in cols if c.startswith("enabled_")]
         values = {
@@ -104,7 +112,7 @@ def install_to_ccswitch(
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Install DNA-linux-desktop MCP into CC Switch")
+    parser = argparse.ArgumentParser(description="Install DNA-desktop-linux MCP into CC Switch")
     parser.add_argument("--db", default=DEFAULT_DB, help="Path to cc-switch.db")
     parser.add_argument("--command", default=DEFAULT_COMMAND, help="Path to dna-mcp executable")
     parser.add_argument(

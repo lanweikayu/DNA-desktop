@@ -63,13 +63,10 @@ public class PluginManifest
     public string Description { get; set; } = string.Empty;
 
     [JsonPropertyName("entry")]
-    public string Entry { get; set; } = "run.sh";
+    public string Entry { get; set; } = "run.py";
 
     [JsonPropertyName("interpreter")]
-    public string Interpreter { get; set; } = "bash"; // bash, python3, sh, inline
-
-    [JsonPropertyName("inline_command")]
-    public string? InlineCommand { get; set; }
+    public string Interpreter { get; set; } = "python3";
 
     [JsonPropertyName("parameters")]
     public List<PluginParameter> Parameters { get; set; } = new();

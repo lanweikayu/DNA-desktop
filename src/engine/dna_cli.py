@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-DNA-linux-desktop Unified Core Engine CLI.
+DNA-desktop-linux Unified Core Engine CLI.
 Implements all unpacking, repacking, super, payload, and conversion algorithms
 reverse-engineered from DNA-Android via IDA Pro, adapted to Linux x86_64 toolchains.
 
@@ -1042,7 +1042,7 @@ def command_scan(project_dir: str, kind: str) -> None:
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(prog="dna_cli", description="DNA-linux-desktop Core Engine")
+    parser = argparse.ArgumentParser(prog="dna_cli", description="DNA-desktop-linux Core Engine")
     sub = parser.add_subparsers(dest="cmd", required=True)
 
     p_gt = sub.add_parser("gettype")

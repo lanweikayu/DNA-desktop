@@ -1,0 +1,80 @@
+"""Isolated Python plugin discovery, execution and registration compatibility tests."""
+import json
+import sqlite3
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'src' / 'mcp'))
+import dna_mcp_server as mcp
+import install_to_ccswitch as installer
+
+
+class PluginTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        root = Path(tmp.name)
+        self.plugins = root / '.DNA' / 'plugins'
+        self.plugins.mkdir(parents=True)
+        env = patch.multiple(mcp, DNA_ROOT=str(root / 'DNA'), CONFIG_DIR=str(self.plugins.parent),
+                             PLUGINS_DIR=str(self.plugins))
+        env.start()
+        self.addCleanup(env.stop)
+        (root / 'DNA' / 'DNA_sample').mkdir(parents=True)
+
+    def make_plugin(self, name, meta, entry='run.py'):
+        folder = self.plugins / name
+        folder.mkdir()
+        if meta is not None:
+            (folder / 'plugin.json').write_text(json.dumps(meta))
+        script = folder / entry
+        script.parent.mkdir(parents=True, exist_ok=True)
+        script.write_text("import os\nprint(os.environ['DNA_PROJECT_NAME'], os.environ.get('CHOICE', ''))\n")
+        return folder
+
+    def test_default_and_custom_entries(self):
+        self.make_plugin('declared', {'parameters': [{'name': 'CHOICE', 'default': 'default'}]})
+        self.make_plugin('custom', {'entry': 'nested/task name.py', 'interpreter': 'python3'}, 'nested/task name.py')
+        self.make_plugin('simple', None, 'main.py')
+        for name in ['declared', 'custom', 'simple']:
+            args = {'plugin': name, 'project': 'sample'}
+            self.assertIn('DNA_sample', mcp.tool_run_plugin(args)['stdout'])
+        args = {'plugin': 'declared', 'project': 'sample'}
+        self.assertIn('default', mcp.tool_run_plugin(args)['stdout'])
+        args['parameters'] = {'CHOICE': 'a b; $HOME'}
+        self.assertIn('a b; $HOME', mcp.tool_run_plugin(args)['stdout'])
+        with self.assertRaisesRegex(ValueError, 'Undeclared'):
+            mcp.tool_run_plugin(dict(args, parameters={'PATH': 'no'}))
+
+    def test_unsupported_plugins_are_not_listed_or_run(self):
+        for name, meta in [('shell', {'entry': 'run.sh'}), ('interp', {'interpreter': 'sh'}),
+                           ('inline', {'inline_command': 'not allowed'}), ('escape', {'entry': '../foo.py'}),
+                           ('absolute', {'entry': '/not/relative.py'}), ('missing', {'entry': 'missing.py'})]:
+            self.make_plugin(name, meta, 'main.py')
+        self.make_plugin('xml', None, 'main.py').joinpath('index.xml').write_text('<action/>')
+        linked = self.make_plugin('link', {})
+        (linked / 'run.py').rename(linked / 'other.py')
+        (linked / 'run.py').symlink_to(linked / 'other.py')
+        self.assertEqual([], mcp.tool_list_plugins({})['plugins'])
+        for folder in self.plugins.iterdir():
+            with self.assertRaises(FileNotFoundError):
+                mcp.tool_run_plugin({'plugin': folder.name, 'project': 'sample'})
+
+    def test_registration_keys(self):
+        for old in [False, True]:
+            db = self.plugins.parent / f'{old}.db'
+            with sqlite3.connect(db) as con:
+                con.execute('CREATE TABLE mcp_servers (id TEXT PRIMARY KEY, name TEXT, server_config TEXT, description TEXT)')
+                if old:
+                    con.execute('INSERT INTO mcp_servers(id) VALUES (?)', (installer.LEGACY_ID,))
+            installer.install_to_ccswitch(str(db), '/test/dna-mcp', [])
+            with sqlite3.connect(db) as con:
+                self.assertEqual(con.execute('SELECT id, name FROM mcp_servers').fetchall(),
+                                 [(installer.LEGACY_ID if old else installer.DEFAULT_ID, 'DNA-desktop-linux')])
+
+
+if __name__ == '__main__':
+    unittest.main()

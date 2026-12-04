@@ -2,7 +2,6 @@ using System.Diagnostics;
 using System.IO.Compression;
 using System.Text;
 using System.Text.Json;
-using System.Xml.Linq;
 using DnaLinuxDesktop.Models;
 
 namespace DnaLinuxDesktop.Services;
@@ -11,146 +10,61 @@ public class PluginService
 {
     public static PluginService Instance { get; } = new();
 
-    private static readonly JsonSerializerOptions JsonOpts = new()
-    {
-        PropertyNameCaseInsensitive = true
-    };
-
     public List<PluginManifest> ListPlugins()
     {
         AppPaths.EnsureDirectories();
         var result = new List<PluginManifest>();
         foreach (var dir in Directory.GetDirectories(AppPaths.PluginsDir).OrderBy(Path.GetFileName))
         {
-            var folderName = Path.GetFileName(dir);
-            var jsonPath = Path.Combine(dir, "plugin.json");
-            var xmlPath = Path.Combine(dir, "index.xml");
-            try
-            {
-                if (File.Exists(jsonPath))
-                {
-                    var manifest = JsonSerializer.Deserialize<PluginManifest>(File.ReadAllText(jsonPath), JsonOpts);
-                    if (manifest != null)
-                    {
-                        if (string.IsNullOrWhiteSpace(manifest.Id)) manifest.Id = folderName;
-                        if (string.IsNullOrWhiteSpace(manifest.Name)) manifest.Name = folderName;
-                        manifest.FolderPath = dir;
-                        manifest.FolderName = folderName;
-                        manifest.FormatBadge = "plugin.json";
-                        result.Add(manifest);
-                        continue;
-                    }
-                }
-
-                if (File.Exists(xmlPath))
-                {
-                    var xmlPlugins = ParseKrScriptXml(xmlPath, dir, folderName);
-                    result.AddRange(xmlPlugins);
-                    continue;
-                }
-
-                // Fallback: detect run.sh / main.py
-                var fallbackEntry = File.Exists(Path.Combine(dir, "run.sh")) ? "run.sh"
-                    : File.Exists(Path.Combine(dir, "main.py")) ? "main.py"
-                    : null;
-                if (fallbackEntry != null)
-                {
-                    result.Add(new PluginManifest
-                    {
-                        Id = folderName,
-                        Name = folderName,
-                        Version = "1.0.0",
-                        Author = "Local",
-                        Description = $"脚本插件 ({fallbackEntry})",
-                        Entry = fallbackEntry,
-                        Interpreter = fallbackEntry.EndsWith(".py") ? "python3" : "bash",
-                        FolderPath = dir,
-                        FolderName = folderName,
-                        FormatBadge = "script"
-                    });
-                }
-            }
-            catch (Exception ex)
-            {
-                TerminalLogService.Instance.Warn($"加载插件 {folderName} 失败: {ex.Message}");
-            }
+            try { result.Add(ReadPlugin(dir)); }
+            catch (Exception ex) { TerminalLogService.Instance.Warn($"跳过插件 {Path.GetFileName(dir)}: {ex.Message}"); }
         }
         return result;
     }
 
-    private static List<PluginManifest> ParseKrScriptXml(string xmlPath, string folderPath, string folderName)
+    private static PluginManifest ReadPlugin(string folder)
     {
-        var list = new List<PluginManifest>();
-        var rawXml = File.ReadAllText(xmlPath);
-        // DNA-Android index.xml may contain one or multiple <action> tags without a root wrapper
-        XDocument doc;
-        try
+        var root = new DirectoryInfo(folder);
+        if (root.LinkTarget != null) throw new InvalidDataException("插件目录不能是符号链接");
+        var json = new FileInfo(Path.Combine(root.FullName, "plugin.json"));
+        if (Directory.Exists(json.FullName) || json.LinkTarget != null) throw new InvalidDataException("插件清单不能是符号链接");
+        PluginManifest manifest;
+        if (json.Exists)
         {
-            doc = XDocument.Parse(rawXml);
+            using var doc = JsonDocument.Parse(File.ReadAllText(json.FullName));
+            if (doc.RootElement.ValueKind != JsonValueKind.Object || doc.RootElement.TryGetProperty("inline_command", out _))
+                throw new InvalidDataException("需要 Python 插件清单，不支持内联命令");
+            manifest = doc.RootElement.Deserialize<PluginManifest>() ?? throw new InvalidDataException("插件清单为空");
         }
-        catch
+        else
         {
-            doc = XDocument.Parse($"<root>{rawXml}</root>");
+            var xml = new FileInfo(Path.Combine(root.FullName, "index.xml"));
+            if (xml.Exists || xml.LinkTarget != null || Directory.Exists(xml.FullName)) throw new InvalidDataException("不支持 index.xml 插件");
+            manifest = new PluginManifest { Entry = "main.py", FormatBadge = "Python", Author = "Local" };
         }
+        if (string.IsNullOrWhiteSpace(manifest.Id)) manifest.Id = root.Name;
+        if (string.IsNullOrWhiteSpace(manifest.Name)) manifest.Name = root.Name;
+        manifest.FolderPath = root.FullName;
+        manifest.FolderName = root.Name;
+        GetPythonEntry(manifest);
+        return manifest;
+    }
 
-        int idx = 0;
-        foreach (var act in doc.Descendants("action"))
+    private static string GetPythonEntry(PluginManifest plugin)
+    {
+        var entry = plugin.Entry;
+        if (plugin.Interpreter != "python3" || string.IsNullOrEmpty(entry) ||
+            Path.IsPathRooted(entry) || !entry.EndsWith(".py", StringComparison.Ordinal) || entry.Split('/').Contains(".."))
+            throw new InvalidDataException("插件仅支持目录内的相对 .py 入口及 python3 解释器");
+        var path = Path.GetFullPath(plugin.FolderPath);
+        if (new DirectoryInfo(path).LinkTarget != null) throw new InvalidDataException("插件目录不能是符号链接");
+        foreach (var part in entry.Split('/'))
         {
-            idx++;
-            var title = act.Element("title")?.Value?.Trim() ?? $"{folderName}_{idx}";
-            var desc = act.Element("desc")?.Value?.Trim() ?? act.Element("summary")?.Value?.Trim() ?? "DNA-Android 兼容插件 (index.xml)";
-            var setCmd = act.Element("set")?.Value?.Trim() ?? string.Empty;
-
-            var manifest = new PluginManifest
-            {
-                Id = $"{folderName}_{idx}",
-                Name = title,
-                Version = "compat",
-                Author = "DNA-Android",
-                Description = desc,
-                Interpreter = "inline",
-                InlineCommand = setCmd,
-                FolderPath = folderPath,
-                FolderName = folderName,
-                FormatBadge = "index.xml"
-            };
-
-            foreach (var p in act.Elements("param"))
-            {
-                var pName = p.Attribute("name")?.Value ?? $"PARAM_{manifest.Parameters.Count + 1}";
-                var pLabel = p.Attribute("label")?.Value ?? p.Attribute("title")?.Value ?? pName;
-                var pTypeAttr = p.Attribute("type")?.Value ?? "";
-                var pOptions = p.Elements("option").Select(o => new PluginParamOption
-                {
-                    Value = o.Attribute("value")?.Value ?? o.Value.Trim(),
-                    Label = o.Value.Trim()
-                }).ToList();
-
-                string mappedType = pTypeAttr switch
-                {
-                    "checkbox" or "switch" => "checkbox",
-                    "seekbar" => "slider",
-                    "file" => "file",
-                    _ => pOptions.Count > 0 ? "select" : "text"
-                };
-
-                var param = new PluginParameter
-                {
-                    Name = pName,
-                    Label = pLabel,
-                    Description = p.Attribute("desc")?.Value ?? "",
-                    Type = mappedType,
-                    DefaultValue = p.Attribute("value")?.Value ?? "",
-                    Required = p.Attribute("required")?.Value == "true",
-                    Options = pOptions
-                };
-                if (double.TryParse(p.Attribute("min")?.Value, out var minV)) param.Min = minV;
-                if (double.TryParse(p.Attribute("max")?.Value, out var maxV)) param.Max = maxV;
-                manifest.Parameters.Add(param);
-            }
-            list.Add(manifest);
+            path = Path.Combine(path, part);
+            if (new FileInfo(path).LinkTarget != null) throw new InvalidDataException("插件入口不能经过符号链接");
         }
-        return list;
+        if (!File.Exists(path)) throw new FileNotFoundException($"未找到 Python 插件入口: {entry}");
+        return path;
     }
 
     public (bool Success, string Message) InstallPluginFromArchive(string archivePath)
@@ -200,14 +114,21 @@ public class PluginService
             return (false, $"插件目录不存在: {sourceFolder}");
 
         var folderName = string.IsNullOrWhiteSpace(customName) ? Path.GetFileName(sourceFolder.TrimEnd('/')) : customName;
-        var destDir = Path.Combine(AppPaths.PluginsDir, folderName);
-        if (Directory.Exists(destDir))
-            ProjectService.DeleteDirectorySafe(destDir);
-
-        CopyDirectoryRecursive(sourceFolder, destDir);
-        MakeScriptsExecutable(destDir);
-        TerminalLogService.Instance.Success($"已安装插件: {folderName} -> {destDir}");
-        return (true, $"插件 {folderName} 安装成功");
+        if (folderName is "." or ".." || string.IsNullOrWhiteSpace(folderName) || Path.GetFileName(folderName) != folderName)
+            return (false, "插件目录名无效");
+        var destDir = Path.GetFullPath(Path.Combine(AppPaths.PluginsDir, folderName));
+        var sourceDir = Path.TrimEndingDirectorySeparator(Path.GetFullPath(sourceFolder));
+        if (destDir == sourceDir || destDir.StartsWith(sourceDir + "/", StringComparison.Ordinal) || sourceDir.StartsWith(destDir + "/", StringComparison.Ordinal))
+            return (false, "插件源目录和安装目录不能重叠");
+        try
+        {
+            ReadPlugin(sourceDir); // Validate before replacing an installed plugin.
+            if (Directory.Exists(destDir)) ProjectService.DeleteDirectorySafe(destDir);
+            CopyDirectoryRecursive(sourceDir, destDir);
+            TerminalLogService.Instance.Success($"已安装插件: {folderName} -> {destDir}");
+            return (true, $"插件 {folderName} 安装成功");
+        }
+        catch (Exception ex) { return (false, $"插件安装失败: {ex.Message}"); }
     }
 
     public int DeletePlugins(IEnumerable<string> folderNames)
@@ -272,27 +193,11 @@ public class PluginService
             foreach (var kv in paramValues)
                 psi.Environment[kv.Key] = kv.Value;
 
-            if (plugin.Interpreter == "inline" && !string.IsNullOrWhiteSpace(plugin.InlineCommand))
-            {
-                psi.FileName = "bash";
-                psi.ArgumentList.Add("-c");
-                psi.ArgumentList.Add(plugin.InlineCommand);
-                log.Command($"bash -c \"{plugin.InlineCommand}\"");
-            }
-            else
-            {
-                var entryPath = Path.Combine(plugin.FolderPath, plugin.Entry);
-                if (!File.Exists(entryPath))
-                {
-                    log.Error($"插件入口脚本不存在: {entryPath}");
-                    return -1;
-                }
-                psi.FileName = string.IsNullOrWhiteSpace(plugin.Interpreter) ? "bash" : plugin.Interpreter;
-                if (psi.FileName == "python3")
-                    psi.ArgumentList.Add("-u");
-                psi.ArgumentList.Add(entryPath);
-                log.Command($"{psi.FileName} {entryPath}");
-            }
+            var entryPath = GetPythonEntry(plugin);
+            psi.FileName = "python3";
+            psi.ArgumentList.Add("-u");
+            psi.ArgumentList.Add(entryPath);
+            log.Command($"python3 -u {entryPath}");
 
             using var proc = new Process { StartInfo = psi };
             if (!proc.Start())
@@ -346,30 +251,12 @@ public class PluginService
     private static void CopyDirectoryRecursive(string src, string dst)
     {
         Directory.CreateDirectory(dst);
-        foreach (var file in Directory.GetFiles(src))
-            File.Copy(file, Path.Combine(dst, Path.GetFileName(file)), overwrite: true);
-        foreach (var dir in Directory.GetDirectories(src))
-            CopyDirectoryRecursive(dir, Path.Combine(dst, Path.GetFileName(dir)));
-    }
-
-    private static void MakeScriptsExecutable(string dir)
-    {
-        foreach (var f in Directory.EnumerateFiles(dir, "*", SearchOption.AllDirectories))
+        foreach (var item in new DirectoryInfo(src).EnumerateFileSystemInfos())
         {
-            if (f.EndsWith(".sh") || f.EndsWith(".py"))
-            {
-                try
-                {
-                    if (OperatingSystem.IsLinux())
-                    {
-                        File.SetUnixFileMode(f,
-                            UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute |
-                            UnixFileMode.GroupRead | UnixFileMode.GroupExecute |
-                            UnixFileMode.OtherRead | UnixFileMode.OtherExecute);
-                    }
-                }
-                catch { }
-            }
+            if (item.LinkTarget != null) throw new InvalidDataException($"不能导入符号链接: {item.Name}");
+            var target = Path.Combine(dst, item.Name);
+            if (item is DirectoryInfo) CopyDirectoryRecursive(item.FullName, target);
+            else File.Copy(item.FullName, target);
         }
     }
 }

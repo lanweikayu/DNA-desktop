@@ -7,7 +7,7 @@
     <BuiltInComInteropSupport>true</BuiltInComInteropSupport>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <AvaloniaUseCompiledBindingsByDefault>true</AvaloniaUseCompiledBindingsByDefault>
-    <AssemblyName>DNA-linux-desktop</AssemblyName>
+    <AssemblyName>DNA-desktop-linux</AssemblyName>
     <RootNamespace>DnaLinuxDesktop</RootNamespace>
     <Version>1.0.0</Version>
   </PropertyGroup>

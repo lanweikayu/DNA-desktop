@@ -58,7 +58,7 @@ public partial class MainWindowViewModel : ObservableObject
                 HomeVm.ResetToMainMenu();
             });
 
-        Terminal.Info("DNA-linux-desktop 就绪");
+        Terminal.Info("DNA-desktop-linux 就绪");
     }
 
     private void EnterProject(string projectName, string projectPath)

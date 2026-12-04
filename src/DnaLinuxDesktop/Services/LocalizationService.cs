@@ -13,7 +13,7 @@ public class LocalizationService : INotifyPropertyChanged
 
     private static readonly Dictionary<string, (string Zh, string En)> Strings = new()
     {
-        ["AppTitle"] = ("DNA-linux-desktop", "DNA-linux-desktop"),
+        ["AppTitle"] = ("DNA-desktop-linux", "DNA-desktop-linux"),
         ["TerminalTitle"] = ("运行日志", "Terminal Log"),
         ["ClearLog"] = ("清空", "Clear"),
         ["CopyLog"] = ("复制", "Copy"),

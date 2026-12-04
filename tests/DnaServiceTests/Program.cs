@@ -215,22 +215,46 @@ Assert(sw.ElapsedMilliseconds < 500, $"TerminalLogService enqueue too slow: {sw.
 Assert(TerminalLogService.Instance.GetFullLogText().Contains("extract line 9999"), "Copy buffer missing latest lines");
 Console.WriteLine($"  [OK] TerminalLogService semantic green/red colors + 10,000-line non-blocking enqueue ({sw.ElapsedMilliseconds}ms)");
 
-// 4. PluginService zip + legacy index.xml
+// 4. Python-only plugins: archive, folder, discovery, execution and invalid manifests
 var ps = PluginService.Instance;
 var repoRoot = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", ".."));
 if (!Directory.Exists(Path.Combine(repoRoot, "examples")))
     repoRoot = Directory.GetCurrentDirectory();
 var (pOk1, pMsg1) = ps.InstallPluginFromArchive(Path.Combine(repoRoot, "examples", "rom-info-inspector.zip"));
 Assert(pOk1, $"Archive plugin install failed: {pMsg1}");
-var (pOk2, pMsg2) = ps.InstallPluginFromFolder(Path.Combine(repoRoot, "examples", "legacy-xml-sample"));
-Assert(pOk2, $"XML plugin install failed: {pMsg2}");
-var plugins = ps.ListPlugins();
-var jsonPlugin = plugins.FirstOrDefault(p => p.Id == "rom-info-inspector");
-var xmlPlugin = plugins.FirstOrDefault(p => p.FormatBadge == "index.xml");
-Assert(jsonPlugin != null && xmlPlugin != null, "Plugins not discovered");
-Assert(await ps.ExecutePluginAsync(jsonPlugin!, "DNA_unit_alpha", path1!, new() { ["SHOW_BUILD_PROP"] = "0", ["FILTER_KEY"] = "" }) == 0, "json plugin failed");
-Assert(await ps.ExecutePluginAsync(xmlPlugin!, "DNA_unit_alpha", path1!, new() { ["TARGET_SUBDIR"] = "" }) == 0, "xml plugin failed");
-ps.DeletePlugins(new[] { jsonPlugin!.FolderName, xmlPlugin!.FolderName });
+var jsonPlugin = ps.ListPlugins().Single(p => p.Id == "rom-info-inspector");
+Assert(await ps.ExecutePluginAsync(jsonPlugin, "DNA_unit_alpha", path1!, new() { ["SHOW_BUILD_PROP"] = "0", ["FILTER_KEY"] = "" }) == 0, "Sample Python plugin failed");
+var fixture = Directory.CreateTempSubdirectory("dna-python-plugin-");
+try
+{
+    var manifestPath = Path.Combine(fixture.FullName, "plugin.json");
+    var script = "import os, sys\nprint('plugin-probe:' + os.environ['DNA_PROJECT_NAME'] + ':' + os.environ['ARG'])\nsys.exit(17)\n";
+    File.WriteAllText(Path.Combine(fixture.FullName, "run.py"), script);
+    File.WriteAllText(manifestPath, """{"parameters":[{"name":"ARG"}]}""");
+    Assert(ps.InstallPluginFromFolder(fixture.FullName).Success, "Default Python entry was rejected");
+    var testPlugin = ps.ListPlugins().Single(p => p.Id == fixture.Name);
+    Assert(await ps.ExecutePluginAsync(testPlugin, "DNA_unit_alpha", path1!, new() { ["ARG"] = "a b" }) == 17, "Python exit code lost");
+    Assert(TerminalLogService.Instance.GetFullLogText().Contains("plugin-probe:DNA_unit_alpha:a b"), "Plugin environment/output lost");
+    File.WriteAllText(Path.Combine(fixture.FullName, "main.py"), script);
+    foreach (var invalid in new[] { "{}invalid", """{"entry":"run.sh"}""", """{"entry":"../run.py"}""", """{"entry":"/outside.py"}""", """{"interpreter":"sh"}""", """{"inline_command":"unused"}""" })
+    {
+        File.WriteAllText(manifestPath, invalid);
+        Assert(!ps.InstallPluginFromFolder(fixture.FullName).Success, $"Installed invalid manifest: {invalid}");
+        Assert(ps.ListPlugins().Any(p => p.Id == fixture.Name), "Invalid import replaced working plugin");
+    }
+    File.Delete(manifestPath);
+    Assert(ps.InstallPluginFromFolder(fixture.FullName).Success && ps.ListPlugins().Single(p => p.Id == fixture.Name).Entry == "main.py", "Manifestless Python plugin was not discovered");
+    File.Delete(Path.Combine(fixture.FullName, "main.py"));
+    File.Delete(Path.Combine(fixture.FullName, "run.py"));
+    File.WriteAllText(Path.Combine(fixture.FullName, "index.xml"), "<action/>");
+    File.WriteAllText(Path.Combine(fixture.FullName, "run.sh"), "exit 0");
+    Assert(!ps.InstallPluginFromFolder(fixture.FullName).Success, "Accepted a legacy shell/XML plugin");
+}
+finally
+{
+    ps.DeletePlugins(new[] { jsonPlugin.FolderName, fixture.Name });
+    fixture.Delete(true);
+}
 Console.WriteLine("  [OK] PluginService verified");
 
 // 5. WorkspaceViewModel default-empty Pane 3, non-disabling menu clicks & split repack rules

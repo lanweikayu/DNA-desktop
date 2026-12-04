@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-DNA-linux-desktop MCP Server (Model Context Protocol over stdio, JSON-RPC 2.0).
+DNA-desktop-linux MCP Server (Model Context Protocol over stdio, JSON-RPC 2.0).
 Zero external dependencies — runs with system Python 3 standard library only.
 
 Features:
@@ -22,12 +22,11 @@ import stat
 import subprocess
 import sys
 import tarfile
-import xml.etree.ElementTree as ET
 import zipfile
 from datetime import datetime
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
-SERVER_NAME = "dna-linux-desktop"
+SERVER_NAME = "DNA-desktop-linux"
 SERVER_VERSION = "1.0.0"
 SUPPORTED_PROTOCOLS = ("2025-03-26", "2024-11-05", "2024-10-07")
 
@@ -1121,86 +1120,54 @@ def tool_archive_inspect(args: Dict[str, Any]) -> Any:
     raise ValueError(f"Unrecognized archive format (not ZIP/APK/JAR/APEX/TAR): {fp}")
 
 
+def _plugin_entry(pdir: str, entry: str) -> str:
+    if (not isinstance(entry, str) or not entry.endswith(".py") or os.path.isabs(entry)
+            or ".." in entry.split("/") or os.path.islink(pdir)):
+        raise ValueError("Expected a relative Python entry inside the plugin directory")
+    script = pdir
+    for part in entry.split("/"):
+        script = os.path.join(script, part)
+        if os.path.islink(script):
+            raise ValueError("Plugin entry must not traverse symlinks")
+    if not os.path.isfile(script):
+        raise ValueError("Plugin entry is not a regular file")
+    return script
+
+
 def _discover_plugins() -> List[Dict[str, Any]]:
     _ensure_dirs()
     plugins: List[Dict[str, Any]] = []
-    if not os.path.isdir(PLUGINS_DIR):
-        return plugins
     for folder in sorted(os.listdir(PLUGINS_DIR)):
         pdir = os.path.join(PLUGINS_DIR, folder)
-        if not os.path.isdir(pdir):
+        if not os.path.isdir(pdir) or os.path.islink(pdir):
             continue
         pjson = os.path.join(pdir, "plugin.json")
-        pxml = os.path.join(pdir, "index.xml")
-        if os.path.isfile(pjson):
-            try:
-                with open(pjson, "r", encoding="utf-8") as f:
+        try:
+            if os.path.lexists(pjson):
+                if os.path.islink(pjson) or not os.path.isfile(pjson):
+                    continue
+                with open(pjson, encoding="utf-8") as f:
                     meta = json.load(f)
-                plugins.append({
-                    "id": meta.get("id") or folder,
-                    "folder": folder,
-                    "dir": pdir,
-                    "name": meta.get("name") or folder,
-                    "version": meta.get("version", "1.0.0"),
-                    "description": meta.get("description", ""),
-                    "format": "plugin.json",
-                    "entry": meta.get("entry", "run.sh"),
-                    "interpreter": meta.get("interpreter", "bash"),
-                    "inline_command": meta.get("inline_command"),
-                    "parameters": meta.get("parameters", []),
-                })
+                if (not isinstance(meta, dict) or "inline_command" in meta
+                        or meta.get("interpreter", "python3") != "python3"):
+                    continue
+                entry, fmt = meta.get("entry", "run.py"), "plugin.json"
+            elif not os.path.lexists(os.path.join(pdir, "index.xml")):
+                meta, entry, fmt = {}, "main.py", "script"
+            else:
                 continue
-            except Exception:
-                pass
-        if os.path.isfile(pxml):
-            try:
-                tree = ET.parse(pxml)
-                root = tree.getroot()
-                action = root.find(".//action")
-                title = (action.findtext("title") if action is not None else None) or folder
-                desc = (action.findtext("desc") if action is not None else None) or ""
-                cmd_inline = (action.findtext("set") if action is not None else None) or ""
-                params = []
-                if action is not None:
-                    for pm in action.findall("param"):
-                        params.append({
-                            "name": pm.attrib.get("name", ""),
-                            "label": pm.attrib.get("label", pm.attrib.get("name", "")),
-                            "type": pm.attrib.get("type", "text"),
-                            "default": pm.attrib.get("value", ""),
-                        })
-                plugins.append({
-                    "id": folder,
-                    "folder": folder,
-                    "dir": pdir,
-                    "name": title.strip(),
-                    "version": "legacy",
-                    "description": desc.strip(),
-                    "format": "index.xml",
-                    "entry": "",
-                    "interpreter": "inline",
-                    "inline_command": cmd_inline.strip(),
-                    "parameters": params,
-                })
+            _plugin_entry(pdir, entry)
+            params = meta.get("parameters", [])
+            if not isinstance(params, list) or not all(isinstance(p, dict) for p in params):
                 continue
-            except Exception:
-                pass
-        for fallback_entry, interp in (("run.sh", "bash"), ("main.py", "python3")):
-            if os.path.isfile(os.path.join(pdir, fallback_entry)):
-                plugins.append({
-                    "id": folder,
-                    "folder": folder,
-                    "dir": pdir,
-                    "name": folder,
-                    "version": "1.0.0",
-                    "description": "",
-                    "format": "script",
-                    "entry": fallback_entry,
-                    "interpreter": interp,
-                    "inline_command": None,
-                    "parameters": [],
-                })
-                break
+            plugins.append({
+                "id": meta.get("id") or folder, "folder": folder, "dir": pdir,
+                "name": meta.get("name") or folder, "version": meta.get("version", "1.0.0"),
+                "description": meta.get("description", ""), "format": fmt,
+                "entry": entry, "interpreter": "python3", "parameters": params,
+            })
+        except (OSError, ValueError):
+            continue
     return plugins
 
 
@@ -1219,10 +1186,6 @@ def tool_run_plugin(args: Dict[str, Any]) -> Any:
     if match is None:
         raise FileNotFoundError(f"Plugin not found: {plugin_ref}")
 
-    interp = str(match.get("interpreter") or "bash").strip()
-    if interp not in ("bash", "sh", "python3", "inline"):
-        raise ValueError(f"Unsupported plugin interpreter: {interp}")
-
     tools_dir = resolve_tools_dir()
     engine = resolve_engine()
     env = os.environ.copy()
@@ -1238,6 +1201,7 @@ def tool_run_plugin(args: Dict[str, Any]) -> Any:
         "DNA_TOOLS_DIR": tools_dir,
         "DNA_ENGINE": engine,
         "DNA_PLUGIN_DIR": match["dir"],
+        "START_DIR": CONFIG_DIR,
         "PATH": f"{tools_dir}:{env.get('PATH', '')}",
         "PYTHONUNBUFFERED": "1",
     })
@@ -1245,20 +1209,16 @@ def tool_run_plugin(args: Dict[str, Any]) -> Any:
         pname = pm.get("name")
         if pname and "default" in pm and pm["default"] is not None:
             env[str(pname)] = str(pm["default"])
-    user_params = args.get("parameters") or {}
-    if isinstance(user_params, dict):
-        for k, v in user_params.items():
-            env[str(k)] = str(v)
+    user_params = args.get("parameters", {})
+    if not isinstance(user_params, dict):
+        raise ValueError("Plugin parameter overrides must be an object")
+    declared = [pm.get("name") for pm in match["parameters"]]
+    for key, value in user_params.items():
+        if key not in declared:
+            raise ValueError(f"Undeclared plugin parameter: {key}")
+        env[key] = str(value)
 
-    if interp == "inline":
-        cmd = ["bash", "-c", match.get("inline_command") or ""]
-    else:
-        entry_path = os.path.abspath(os.path.join(match["dir"], match["entry"]))
-        if os.path.commonpath([os.path.abspath(match["dir"]), entry_path]) != os.path.abspath(match["dir"]):
-            raise PermissionError(f"Plugin entry escapes plugin directory: {match['entry']}")
-        if not os.path.isfile(entry_path):
-            raise FileNotFoundError(f"Plugin entry script not found: {entry_path}")
-        cmd = [interp, entry_path]
+    cmd = [sys.executable, _plugin_entry(match["dir"], match["entry"])]
 
     proc = subprocess.run(
         cmd,
@@ -1285,7 +1245,7 @@ TOOL_SPECS: List[Tuple[Dict[str, Any], Callable[[Dict[str, Any]], Any]]] = [
     (
         {
             "name": "dna_list_projects",
-            "description": "List all DNA-linux-desktop projects under ~/DNA (DNA_* folders) with input/decomp/out item counts.",
+            "description": "List all DNA-desktop-linux projects under ~/DNA (DNA_* folders) with input/decomp/out item counts.",
             "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False},
         },
         tool_list_projects,
@@ -1293,7 +1253,7 @@ TOOL_SPECS: List[Tuple[Dict[str, Any], Callable[[Dict[str, Any]], Any]]] = [
     (
         {
             "name": "dna_create_project",
-            "description": "Create a new DNA-linux-desktop project under ~/DNA/DNA_<name> with input/, decomp/config/, and out/ subdirectories.",
+            "description": "Create a new DNA-desktop-linux project under ~/DNA/DNA_<name> with input/, decomp/config/, and out/ subdirectories.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -1348,7 +1308,7 @@ TOOL_SPECS: List[Tuple[Dict[str, Any], Callable[[Dict[str, Any]], Any]]] = [
     (
         {
             "name": "dna_get_settings",
-            "description": "Read DNA-linux-desktop settings from ~/.DNA/settings.json (including Ext4SparePercent 1%-10%, compression defaults, Super defaults, CreateTextBackup).",
+            "description": "Read DNA-desktop-linux settings from ~/.DNA/settings.json (including Ext4SparePercent 1%-10%, compression defaults, Super defaults, CreateTextBackup).",
             "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False},
         },
         tool_get_settings,
@@ -1712,7 +1672,7 @@ TOOL_SPECS: List[Tuple[Dict[str, Any], Callable[[Dict[str, Any]], Any]]] = [
     (
         {
             "name": "dna_list_plugins",
-            "description": "List installed DNA-linux-desktop plugins in ~/.DNA/plugins (plugin.json and legacy index.xml).",
+            "description": "List installed DNA-desktop-linux plugins in ~/.DNA/plugins (Python entries only).",
             "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False},
         },
         tool_list_plugins,
@@ -1720,7 +1680,7 @@ TOOL_SPECS: List[Tuple[Dict[str, Any], Callable[[Dict[str, Any]], Any]]] = [
     (
         {
             "name": "dna_run_plugin",
-            "description": "Execute an installed DNA-linux-desktop plugin against a target project with optional parameter overrides.",
+            "description": "Execute a trusted installed DNA-desktop-linux Python plugin against a target project with optional parameter overrides.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -1730,7 +1690,7 @@ TOOL_SPECS: List[Tuple[Dict[str, Any], Callable[[Dict[str, Any]], Any]]] = [
                         "type": "object",
                         "properties": {},
                         "additionalProperties": {"type": "string"},
-                        "description": "Key-value parameter overrides injected as env vars.",
+                        "description": "Overrides for declared manifest parameters, passed as environment variables.",
                     },
                 },
                 "required": ["plugin", "project"],
@@ -1748,7 +1708,7 @@ TOOL_HANDLERS: Dict[str, Callable[[Dict[str, Any]], Any]] = {
 RESOURCES = [
     {
         "uri": "dna://settings",
-        "name": "DNA-linux-desktop Settings",
+        "name": "DNA-desktop-linux Settings",
         "description": "Current ~/.DNA/settings.json configuration.",
         "mimeType": "application/json",
     },
@@ -1860,7 +1820,7 @@ def handle_request(req: Any) -> None:
             },
             "serverInfo": {"name": SERVER_NAME, "version": SERVER_VERSION},
             "instructions": (
-                "DNA-linux-desktop MCP server for Android ROM image unpacking, repacking, "
+                "DNA-desktop-linux MCP server for Android ROM image unpacking, repacking, "
                 "Super/Payload/BR/DAT/ZSTD conversion, sandboxed ~/DNA file & prop editing, "
                 "archive inspection, and plugin execution. All project operations live under ~/DNA/DNA_* "
                 "(input/, decomp/, out/)."

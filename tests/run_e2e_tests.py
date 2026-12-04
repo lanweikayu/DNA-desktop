@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """
-End-to-end verification suite for installed DNA-linux-desktop (/usr/local/DNA).
+End-to-end verification suite for installed DNA-desktop-linux (/usr/local/DNA).
+Set DNA_TEST_INSTALL_PREFIX to an extracted package root to test without installation.
 Verifies strict DNA_xx/{input, decomp, out} layout + all formats + GUI smoke test.
 """
 import gzip
@@ -19,9 +20,13 @@ import threading
 import time
 import zipfile
 
-INSTALLED_CLI = "/usr/local/DNA/engine/dna_cli.py"
-INSTALLED_TOOLS = "/usr/local/DNA/tools"
-INSTALLED_LAUNCHER = "/usr/local/bin/DNA"
+INSTALL_PREFIX = os.path.abspath(os.environ.get("DNA_TEST_INSTALL_PREFIX", "/"))
+INSTALL_DIR = os.path.join(INSTALL_PREFIX, "usr/local/DNA")
+ENGINE_DIR = os.path.join(INSTALL_DIR, "engine")
+INSTALLED_CLI = os.path.join(ENGINE_DIR, "dna_cli.py")
+INSTALLED_TOOLS = os.path.join(INSTALL_DIR, "tools")
+INSTALLED_GUI = os.path.join(INSTALL_DIR, "DNA-desktop-linux")
+INSTALLED_LAUNCHER = os.path.join(INSTALL_PREFIX, "usr/local/bin/DNA")
 HOME = os.path.expanduser("~")
 DNA_ROOT = os.path.join(HOME, "DNA")
 DNA_CFG = os.path.join(HOME, ".DNA")
@@ -42,7 +47,7 @@ def run_cli(*args):
 
 def main():
     print("=== [1] Verify Installed Package Layout ===")
-    assert os.path.isfile("/usr/local/DNA/DNA-linux-desktop") and os.access("/usr/local/DNA/DNA-linux-desktop", os.X_OK)
+    assert os.path.isfile(INSTALLED_GUI) and os.access(INSTALLED_GUI, os.X_OK)
     assert os.path.isfile(INSTALLED_LAUNCHER) and os.access(INSTALLED_LAUNCHER, os.X_OK)
     assert os.path.isfile(INSTALLED_CLI)
     for tool in (
@@ -52,9 +57,9 @@ def main():
     ):
         tpath = os.path.join(INSTALLED_TOOLS, tool)
         assert os.path.isfile(tpath) and os.access(tpath, os.X_OK), f"Missing tool: {tpath}"
-    print("  [OK] /usr/local/DNA & /usr/local/bin/DNA & 16 x86_64 tools verified.")
+    print(f"  [OK] {INSTALL_DIR}, launcher and 16 x86_64 tools verified.")
 
-    sys.path.insert(0, "/usr/local/DNA/engine")
+    sys.path.insert(0, ENGINE_DIR)
     import update_metadata_pb2 as um
 
     os.makedirs(DNA_ROOT, exist_ok=True)
@@ -251,7 +256,7 @@ def main():
         assert all(x["super_type"] == "AB" and x["size"] > 0 for x in ab_parts)
         ab_dir = os.path.join(tmp_http, "ab_out")
         os.makedirs(ab_dir, exist_ok=True)
-        sys.path.insert(0, "/usr/local/DNA/engine")
+        sys.path.insert(0, ENGINE_DIR)
         import lpunpack as installed_lp
         installed_lp.extract_super_partitions(ab_super, ab_dir, slot_a_only=False)
         assert sorted(os.listdir(ab_dir)) == ["p_erofs_a.img", "p_ext4_a.img", "p_ext4_b.img"]
@@ -384,7 +389,7 @@ def main():
 
         print("=== [8] Verify Sample Plugin Execution ===")
         repo_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-        sample_sh = os.path.join(repo_root, "examples", "rom-info-inspector", "run.sh")
+        sample_py = os.path.join(repo_root, "examples", "rom-info-inspector", "run.py")
         penv = os.environ.copy()
         penv.update({
             "DNA_DIR": DNA_ROOT,
@@ -397,12 +402,17 @@ def main():
             "DNA_ENGINE": INSTALLED_CLI,
             "SHOW_BUILD_PROP": "1",
         })
-        pr = subprocess.run(["bash", sample_sh], env=penv, capture_output=True, text=True, check=True)
+        pr = subprocess.run([sys.executable, "-u", sample_py], env=penv, capture_output=True, text=True, check=True)
         assert "ro.product.model=DNA-Test" in pr.stdout
         print("  [OK] Sample plugin executed cleanly.")
 
         print("=== [9] Verify `DNA` GUI Launch Smoke Test ===")
-        gui_proc = subprocess.Popen([INSTALLED_LAUNCHER], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        # The installed launcher uses absolute system paths. In a staged tree,
+        # check its target, then launch that exact binary from the extracted package.
+        with open(INSTALLED_LAUNCHER, encoding="utf-8") as launcher:
+            assert 'exec /usr/local/DNA/DNA-desktop-linux "$@"' in launcher.read()
+        gui = INSTALLED_GUI if INSTALL_PREFIX != "/" else INSTALLED_LAUNCHER
+        gui_proc = subprocess.Popen([gui], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
         time.sleep(3.0)
         alive = gui_proc.poll() is None
         if alive:
@@ -420,7 +430,7 @@ def main():
         print("  [OK] `DNA` launched Avalonia GUI cleanly with zero stderr.")
 
         print("\n========================================================")
-        print("  ALL 9 END-TO-END TESTS PASSED 100% ON INSTALLED DEB!  ")
+        print("  ALL 9 END-TO-END PACKAGE TESTS PASSED!  ")
         print("========================================================")
     finally:
         shutil.rmtree(tmp_http, ignore_errors=True)

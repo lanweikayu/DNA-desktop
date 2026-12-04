@@ -22,3 +22,6 @@ __pycache__/
 Thumbs.db
 *~
 *.swp
+
+# Avalonia build task scratch files
+.avalonia-build-tasks/

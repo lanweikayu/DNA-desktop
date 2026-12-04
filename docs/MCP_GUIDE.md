@@ -1,12 +1,12 @@
-# DNA-linux-desktop MCP Server 使用文档
+# DNA-desktop-linux MCP Server 使用文档
 
-**DNA-linux-desktop** 内置零外部依赖的 **Model Context Protocol (MCP)** `stdio` 服务（JSON-RPC 2.0），供 **CC Switch**、Codex、Claude Code、Antigravity、OpenCode、Gemini CLI 等 AI 编程代理直接调用 ROM 工程管理、解包、打包、格式转换、沙箱文件/配置编辑、压缩包检查与插件执行能力。
+**DNA-desktop-linux** 内置零外部依赖的 **Model Context Protocol (MCP)** `stdio` 服务（JSON-RPC 2.0），供 **CC Switch**、Codex、Claude Code、Antigravity、OpenCode、Gemini CLI 等 AI 编程代理直接调用 ROM 工程管理、解包、打包、格式转换、沙箱文件/配置编辑、压缩包检查与插件执行能力。
 
 ---
 
 ## 1. 安装与启动命令
 
-安装 `DNA-linux-desktop-install.deb` 后会自动部署：
+安装 `DNA-desktop-linux-install.deb` 后会自动部署：
 - MCP 服务主程序：`/usr/local/DNA/mcp/dna_mcp_server.py`
 - 全局 `stdio` 启动器：`/usr/local/bin/dna-mcp`
 - CC Switch 一键安装脚本：`/usr/local/DNA/mcp/install_to_ccswitch.py`
@@ -15,7 +15,7 @@
 ```json
 {
   "mcpServers": {
-    "dna-linux-desktop": {
+    "dna-desktop-linux": {
       "type": "stdio",
       "command": "/usr/local/bin/dna-mcp",
       "args": []
@@ -28,7 +28,7 @@
 ```bash
 python3 /usr/local/DNA/mcp/install_to_ccswitch.py --apps codex,agy,opencode,dsh
 ```
-脚本会自动先备份 `~/.cc-switch/cc-switch.db` 至 `~/.cc-switch/backups/`，注册 `dna-linux-desktop` 并校验数据库完整性；打开/刷新 CC Switch 的 MCP 管理页面即可自由切换各客户端开关。
+脚本会自动先备份 `~/.cc-switch/cc-switch.db` 至 `~/.cc-switch/backups/`，注册 `dna-desktop-linux` （已使用旧注册名 `dna-linux-desktop` 的客户端保留原键名）并校验数据库完整性；打开/刷新 CC Switch 的 MCP 管理页面即可自由切换各客户端开关。
 
 ---
 
@@ -82,3 +82,7 @@ python3 /usr/local/DNA/mcp/install_to_ccswitch.py --apps codex,agy,opencode,dsh
 - `dna://settings` — 当前 `~/.DNA/settings.json`
 - `dna://projects` — 当前 `~/DNA` 工程列表
 - `dna://plugins` — 当前 `~/.DNA/plugins` 已安装插件列表
+
+### 插件执行约定
+
+`dna_run_plugin` 直接以 Python 3 运行入口文件：`plugin.json` 的 `entry` 默认为 `run.py`，可指定插件目录内不经过符号链接的相对 `.py` 路径。`interpreter` 可省略，若提供只能是 `python3`。无清单的 `main.py` 兼容旧版纯 Python 插件。旧版 `index.xml`、Shell 脚本和 `inline_command` 不会执行；请将逻辑迁移为 Python。仅可覆盖清单已声明的参数；参数通过环境变量传入，不会被当作命令解析。插件以当前账户权限运行，仅安装可信插件。

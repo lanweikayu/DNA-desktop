@@ -83,7 +83,8 @@ class McpClient:
 
 
 def main():
-    cmd = ["/usr/local/bin/dna-mcp"]
+    source = os.environ.get("DNA_MCP_SERVER")
+    cmd = [sys.executable, source] if source else ["/usr/local/bin/dna-mcp"]
     assert os.path.isfile(cmd[0]) and os.access(cmd[0], os.X_OK), f"Missing {cmd[0]}"
     c = McpClient(cmd)
     proj_name = "DNA_mcp_e2e_test"
@@ -94,7 +95,7 @@ def main():
     try:
         # 1. Handshake, optional methods, and protocol error resilience
         init = c.request("initialize", {"protocolVersion": "2025-03-26", "capabilities": {}, "clientInfo": {"name": "test", "version": "1.0"}})
-        assert init["result"]["serverInfo"]["name"] == "dna-linux-desktop"
+        assert init["result"]["serverInfo"]["name"] == "DNA-desktop-linux"
         assert init["result"]["protocolVersion"] == "2025-03-26"
         c.notify("notifications/initialized")
         assert c.request("ping")["result"] == {}
@@ -255,10 +256,9 @@ def main():
         # Temporary plugin execution test
         os.makedirs(temp_plugin_dir, exist_ok=True)
         with open(os.path.join(temp_plugin_dir, "plugin.json"), "w") as f:
-            json.dump({"id": "_mcp_e2e_tmp_plugin", "name": "MCP E2E Plugin", "entry": "run.sh", "interpreter": "bash"}, f)
-        with open(os.path.join(temp_plugin_dir, "run.sh"), "w") as f:
-            f.write("#!/usr/bin/env bash\necho PLUGIN_OK:$DNA_PROJECT_NAME:$CUSTOM_ARG\n")
-        os.chmod(os.path.join(temp_plugin_dir, "run.sh"), 0o755)
+            json.dump({"id": "_mcp_e2e_tmp_plugin", "name": "MCP E2E Plugin", "parameters": [{"name": "CUSTOM_ARG"}]}, f)
+        with open(os.path.join(temp_plugin_dir, "run.py"), "w") as f:
+            f.write("import os\nprint('PLUGIN_OK:' + os.environ['DNA_PROJECT_NAME'] + ':' + os.environ['CUSTOM_ARG'])\n")
         err, txt = c.call_tool("dna_run_plugin", {"plugin": "_mcp_e2e_tmp_plugin", "project": proj_name, "parameters": {"CUSTOM_ARG": "hello"}})
         assert not err and f"PLUGIN_OK:{proj_name}:hello" in json.loads(txt)["stdout"], txt
         print("  [OK] [7/8] Full ROM pipeline (repack/super/simg/dat-br/zst/plugin) & binary guard verified")

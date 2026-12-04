@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Image & compression type detector for DNA-linux-desktop.
+Image & compression type detector for DNA-desktop-linux.
 Reverse-engineered from DNA-Android (gettype module) via IDA Pro.
 """
 import os

@@ -1,8 +1,8 @@
-# DNA-linux-desktop 详细开发文档
+# DNA-desktop-linux 详细开发文档
 
 ## 1. 项目概述
 
-**DNA-linux-desktop** 是一款面向 Android ROM 开发者的 Linux 桌面图形化镜像解包/打包工作台。本项目基于对 `DNA-Android.apk` 的完整逆向分析（APK 解构 + IDA Pro 逆向 Nuitka 编译核心 `dna` 二进制文件），使用 **x86_64 Linux 原生工具链**替代原 ARM64 Android 工具链，并基于跨平台现代桌面框架 **Avalonia UI (.NET 10)** 构建，最终交付标准 Debian/Ubuntu 安装包 `DNA-linux-desktop-install.deb`。
+**DNA-desktop-linux** 是一款面向 Android ROM 开发者的 Linux 桌面图形化镜像解包/打包工作台。本项目基于对 `DNA-Android.apk` 的完整逆向分析（APK 解构 + IDA Pro 逆向 Nuitka 编译核心 `dna` 二进制文件），使用 **x86_64 Linux 原生工具链**替代原 ARM64 Android 工具链，并基于跨平台现代桌面框架 **Avalonia UI (.NET 10)** 构建，最终交付标准 Debian/Ubuntu 安装包 `DNA-desktop-linux-install.deb`。
 
 ### 核心特性一览
 
@@ -11,7 +11,7 @@
 - **格式转换**：`img-simg` 互转（支持 `ext`/`erofs`/`f2fs`/`super` 互转，剔除 `kernel`/`vbmeta` 等不支持格式）、`img-dat-br` 转换（仅放行 `ext`/`erofs`/`f2fs` 逻辑分区，剔除 `super`/`kernel`/`vbmeta`）、`zst-img` 互转（前 3 项均支持切换 `input`/`out` 来源目录，输出统一至 `out`，`img-simg` 原地转换自动安全替换）、合并 Sparse 分段。
 - **常驻终端日志**：全流程实时无缓冲流式输出所有子进程标准输出与标准错误，**严禁 `> /dev/null` 或 `1>null`**，支持深/浅主题自适应语义着色（成功绿/失败红）与虚拟化防卡顿渲染。
 - **内置文件管理器与工具**：严格限定于总工程目录 `~/DNA` 内，支持多选、导入、新建目录、重命名（`F2`）、递归/通配符文件搜索、复制/移动同名冲突询问（替换/保留两个/跳过）、删除及创建软链接；支持右键不分后缀「以压缩包打开」（APK/JAR/ZIP/TAR 浏览、搜索、提取、包内编辑回写）与「以文本打开」（查找/替换/选区粘贴/编辑历史导航/恢复打开或最近保存的内容/LF-CRLF/可配置 `.bak` 备份）。
-- **扩展插件系统**：支持原生 `plugin.json` 插件与原 `DNA-Android` (`KrScript`) `index.xml` 兼容插件。
+- **扩展插件系统**：仅支持 Python 3 入口（`plugin.json` 指定的 `.py` 文件，或无清单的 `main.py`），不执行旧版 XML / Shell 插件。
 - **主题、无白边外壳与多语言**：无系统宽白边自适应自定义标题栏与矢量图标，支持深色/浅色/跟随系统主题切换及简体中文/English 实时切换，配置持久化于 `~/.DNA/settings.json`。
 
 ---
@@ -20,7 +20,7 @@
 
 ```
 ┌────────────────────────────────────────────────────────────────────────────┐
-│                     DNA-linux-desktop (Avalonia UI / .NET 10)              │
+│                     DNA-desktop-linux (Avalonia UI / .NET 10)              │
 │                                                                            │
 │  ┌─────────────────────┐  ┌──────────────────────────────────────────────┐ │
 │  │  常驻日志终端 (1*)    │  │  动态内容区 (4*)                              │ │
@@ -71,7 +71,7 @@
 
 ### 3.2 关键算法与工具链替换对照
 
-| 功能模块 | 原 DNA-Android (ARM64) | DNA-linux-desktop (Linux x86_64) | 关键改进 |
+| 功能模块 | 原 DNA-Android (ARM64) | DNA-desktop-linux (Linux x86_64) | 关键改进 |
 |---|---|---|---|
 | 镜像类型识别 | `gettype.py` 魔数匹配 | `engine/gettype.py` | 新增 Sparse 内部透视（如 `sparse/super`、`sparse/ext`） |
 | EXT4 分解 | `imgextractor` + `ext4` | `engine/imgextractor.py` + `ext4.py` | 完整释放 `fs_config`/`file_contexts`/`info` 及 capabilities |
@@ -104,8 +104,8 @@
 ### 4.1 源码仓库目录结构
 
 ```
-DNA-linux-desktop/
-├── DNA-linux-desktop-install.deb       # 构建生成的 Debian 安装包（已加入 .gitignore）
+DNA-desktop/
+├── DNA-desktop-linux-install.deb       # 构建生成的 Debian 安装包（已加入 .gitignore）
 ├── src/
 │   ├── DnaLinuxDesktop.sln             # .NET 10 解决方案文件
 │   ├── DnaLinuxDesktop/                # Avalonia UI 桌面应用源码
@@ -120,8 +120,7 @@ DNA-linux-desktop/
 │   └── build_deb.sh                    # 一键发布并生成 .deb 的构建脚本
 ├── examples/
 │   ├── rom-info-inspector/             # 原生 plugin.json 示例插件源码
-│   ├── rom-info-inspector.zip          # 可直接导入的示例插件包
-│   └── legacy-xml-sample/              # DNA-Android index.xml 兼容示例插件
+│   └── rom-info-inspector.zip          # 可直接导入的示例插件包
 ├── tests/
 │   └── run_e2e_tests.py                # 端到端全功能自动化测试脚本
 └── docs/
@@ -191,28 +190,28 @@ dotnet build -c Release
 dotnet run -c Release
 ```
 
-### 6.3 生成 Debian 安装包 (`DNA-linux-desktop-install.deb`)
+### 6.3 生成 Debian 安装包 (`DNA-desktop-linux-install.deb`)
 
 ```bash
 bash packaging/build_deb.sh
 ```
 
-脚本将自动发布自包含（self-contained `linux-x64`）.NET 10 应用、打包 `engine/` 与 `tools/`、生成 `/usr/local/bin/DNA` 启动脚本与 `.desktop` 菜单项，并输出至仓库根目录下的 `DNA-linux-desktop-install.deb`。
+脚本将自动发布自包含（self-contained `linux-x64`）.NET 10 应用、打包 `engine/` 与 `tools/`、生成 `/usr/local/bin/DNA` 启动脚本与 `.desktop` 菜单项，并输出至仓库根目录下的 `DNA-desktop-linux-install.deb`。
 
 ### 6.4 安装、启动与卸载
 
 ```bash
 # 安装 .deb 包
-sudo apt install -y ./DNA-linux-desktop-install.deb
+sudo apt install -y ./DNA-desktop-linux-install.deb
 # 或使用 dpkg
-sudo dpkg -i ./DNA-linux-desktop-install.deb
+sudo dpkg -i ./DNA-desktop-linux-install.deb
 sudo apt-get install -f -y
 
 # 终端任意位置启动
 DNA
 
 # 卸载
-sudo apt remove -y dna-linux-desktop
+sudo apt remove -y dna-desktop-linux
 ```
 
 ---
