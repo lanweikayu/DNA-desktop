@@ -1,6 +1,6 @@
 # Windows 版维护指南
 
-Windows 分支以 Linux 提交 `c8e34d1` 为移植基线。产品界面使用 Avalonia 的 Win32 后端。窗口、ViewModel、CLI 命令、MCP 工具名和工程目录沿用 Linux 版，平台差异集中在宿主进程、文件系统和原生工具。
+Windows 分支已同步 Linux 提交 `a3a0db4`。产品界面使用 Avalonia 的 Win32 后端。窗口、ViewModel、CLI 命令、MCP 工具名和工程目录沿用 Linux 版，平台差异集中在宿主进程、文件系统和原生工具。
 
 ## 从哪里改
 
