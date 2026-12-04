@@ -6,7 +6,8 @@ param(
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
-$Destination = [IO.Path]::GetFullPath($Destination)
+$Destination = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Destination)
+$CacheDirectory = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($CacheDirectory)
 $null = [IO.Directory]::CreateDirectory($Destination)
 $null = [IO.Directory]::CreateDirectory($CacheDirectory)
 $tools = Get-Content (Join-Path $PSScriptRoot 'windows-tools.lock.json') -Raw -Encoding UTF8 | ConvertFrom-Json
@@ -51,15 +52,22 @@ try {
             $source = Join-Path $PSScriptRoot $tool.local
         } elseif ($tool.member) {
             $archive = Get-CachedFile $tool.url $tool.archiveSha256
-            if ($tool.url.EndsWith('.tar.zst')) {
-                # Windows 10 tar builds may lack zstd support.
-                $uncompressed = Join-Path $scratch 'package.tar'
-                & (Join-Path $Destination 'zstd.exe') -q -d -f $archive -o $uncompressed
-                if ($LASTEXITCODE -ne 0) { throw "Cannot decompress $($tool.url)" }
-                $archive = $uncompressed
+            # These tools can open ASCII relative names even under a Unicode working directory.
+            Copy-Item -LiteralPath $archive -Destination (Join-Path $scratch 'package.bin') -Force
+            Push-Location -LiteralPath $scratch
+            try {
+                $localArchive = 'package.bin'
+                if ($tool.url.EndsWith('.tar.zst')) {
+                    # Windows 10 tar builds may lack zstd support.
+                    & (Join-Path $Destination 'zstd.exe') -q -d -f $localArchive -o package.tar
+                    if ($LASTEXITCODE -ne 0) { throw "Cannot decompress $($tool.url)" }
+                    $localArchive = 'package.tar'
+                }
+                & tar.exe -xf $localArchive $tool.member
+                if ($LASTEXITCODE -ne 0) { throw "Cannot extract $($tool.member)" }
+            } finally {
+                Pop-Location
             }
-            & tar.exe -xf $archive -C $scratch $tool.member
-            if ($LASTEXITCODE -ne 0) { throw "Cannot extract $($tool.member)" }
             $source = Join-Path $scratch $tool.member
         } else {
             $source = Get-CachedFile $tool.url $tool.sha256
