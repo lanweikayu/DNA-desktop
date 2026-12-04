@@ -8,6 +8,20 @@ namespace DnaLinuxDesktop.Views;
 
 internal sealed class VersionDiffWindow : Window
 {
+    internal static string FormatPatch(VersionResult reply, LocalizationService l)
+    {
+        if (reply.Files.FirstOrDefault() is not { } f) return l["VerNoDiff"];
+        // Put line changes first; long blob IDs should never obscure readable content.
+        if (reply.Kind == "text" || (reply.Kind == null && reply.Diff.StartsWith("--- ")))
+            return reply.Diff + (reply.Truncated ? "\n" + l["VerTruncated"] : "");
+        var body = reply.Kind switch {
+            "binary" => l["VerBinaryDiff"], "large" => l["VerLargeDiff"],
+            "metadata" => l["VerMetadataDiff"], _ => reply.Diff
+        };
+        return $"{f.Status} · {f.Path}\n{f.OldSize?.ToString() ?? "—"} B → {f.NewSize?.ToString() ?? "—"} B\n{f.OldBlob ?? "—"} → {f.NewBlob ?? "—"}\n\n{body}" +
+               (reply.Truncated && reply.Kind != "large" ? "\n" + l["VerTruncated"] : "");
+    }
+
     public VersionDiffWindow(DecompVersionService service, VersionCommit target, VersionCommit[] history)
     {
         var l = LocalizationService.Instance;
@@ -20,8 +34,10 @@ internal sealed class VersionDiffWindow : Window
         var selector = new ComboBox { MaxWidth = 680, ItemsSource = new[]{l["VerParent"]}.Concat(bases.Select(c => $"{c.ShortHash} · {c.Title}")), SelectedIndex = 0 };
         Grid.SetRow(selector, 1); Grid.SetColumnSpan(selector, 2); grid.Children.Add(selector);
         var files = new ListBox { Margin = new Thickness(0, 8, 8, 0) }; Grid.SetRow(files, 2); grid.Children.Add(files);
-        var viewer = new TextBox { Margin = new Thickness(0, 8, 0, 0), IsReadOnly = true, AcceptsReturn = true, TextWrapping = TextWrapping.Wrap, FontFamily = FontFamily.Parse("monospace") };
-        Grid.SetColumn(viewer, 1); Grid.SetRow(viewer, 2); grid.Children.Add(viewer); Content = grid;
+        var viewer = new DiffTextView();
+        var scroll = new ScrollViewer { Content = viewer, Margin = new Thickness(0, 8, 0, 0),
+            HorizontalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Auto };
+        Grid.SetColumn(scroll, 1); Grid.SetRow(scroll, 2); grid.Children.Add(scroll); Content = grid;
         int generation = 0;
         string? Base() => selector.SelectedIndex <= 0 ? null : bases[selector.SelectedIndex-1].Hash;
         async Task ShowPatch() {
@@ -31,7 +47,7 @@ internal sealed class VersionDiffWindow : Window
             try {
                 var reply = await service.RunAsync("diff", new { @base = Base(), target = target.Hash, path = f.Path });
                 if (seq != generation) return;
-                viewer.Text = $"{f.Status} · {f.Path}\n{f.OldSize?.ToString() ?? "—"} B → {f.NewSize?.ToString() ?? "—"} B\n{f.OldBlob ?? "—"} → {f.NewBlob ?? "—"}\n\n{reply.Diff}" + (reply.Truncated ? "\n" + l["VerTruncated"] : "");
+                viewer.Text = FormatPatch(reply, l);
             } catch (Exception ex) { if (seq == generation) viewer.Text = ex.Message; }
         }
         async Task Reload() {

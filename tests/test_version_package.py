@@ -88,6 +88,8 @@ def run(target, temp):
     for backend in (cli, mcp):
         status = backend('status')
         assert status['dirty'] and {f['path'] for f in status['changes']} == {text_path, apk_path}, status
+    pending_patch = mcp('diff', working=True, path=text_path)['diff']
+    assert '-ro.test=before' in pending_patch and '+ro.test=after' in pending_patch
     mcp('commit', message='Update fixture', reason='Test packaged version storage')
     edited = cli('status')['head']
     assert edited != baseline
@@ -102,10 +104,27 @@ def run(target, temp):
     changed = next(f for f in binary['files'] if f['path'] == apk_path)
     assert changed['old_blob'] != changed['new_blob'] and changed['old_blob'] and changed['new_blob'], changed
     assert changed['old_size'] == len(old_apk) and changed['new_size'] == len(new_apk), changed
-    mcp('rollback', revision=baseline, message='Restore baseline fixture')
+    preview = mcp('preview', revision=baseline)['head']
+    assert preview not in (baseline, edited)
+    check_log([preview, edited, baseline])
+    assert props.read_text() == old_text
+    cli('return')
+    assert props.read_text() == new_text
+    cli('preview', revision=baseline)
+    pending = tree / 'uncommitted.txt'
+    pending.write_text('discard only with confirmation')
+    props.write_text('dirty preview')
+    denied = rpc('tools/call', {'name': tool, 'arguments': {'project': project.name, 'action': 'return_head'}})
+    assert denied.get('isError') and pending.exists() and props.read_text() == 'dirty preview'
+    mcp('return_head', confirm=True)
+    assert not pending.exists() and props.read_text() == new_text
+    assert not cli('status')['dirty'] and edited in [c['hash'] for c in cli('log')['commits']]
+    denied = rpc('tools/call', {'name': tool, 'arguments': {'project': project.name, 'action': 'rollback', 'revision': baseline}})
+    assert denied.get('isError') and props.read_text() == new_text
+    mcp('rollback', revision=baseline, confirm=True)
     restored = cli('status')
-    assert not restored['dirty'] and restored['head'] not in (baseline, edited), restored
-    check_log([restored['head'], edited, baseline])
+    assert not restored['dirty'] and restored['head'] == baseline, restored
+    check_log([baseline])
     assert props.read_text() == old_text and package.read_bytes() == old_apk
     assert not any((project / 'input').iterdir()) and not any((project / 'out').iterdir())
     # Switching workspaces must neither move the old project nor widen the sandbox.

@@ -37,7 +37,8 @@ class Versions(unittest.TestCase):
             self.assertFalse((self.tree / '.git').exists())
 
     def test_invalid_fields_and_escape(self):
-        for act, fields in [('push', {}), ('merge', {}), ('log', {'limit': True}), ('status', {'name': 'x'}),
+        for act, fields in [('rollback', {'revision':'HEAD'}), ('rollback', {'revision':'HEAD','confirm':False}), ('push', {}), ('merge', {}), ('return_head', {}), ('return_head', {'confirm': False}), ('return_head', {'confirm': 'true'}), ('log', {'limit': True}), ('status', {'name': 'x'}),
+                            ('diff', {'working': 'false'}), ('diff', {'working': True, 'target': 'HEAD'}),
                             ('diff', {'path': '/etc/hosts'}), ('diff', {'path': '../out/a'}),
                             ('resolve', {'path': '.git/config', 'choice': 'working'}),
                             ('resolve', {'path': 'a', 'choice': 'other'})]:

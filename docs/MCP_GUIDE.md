@@ -99,9 +99,10 @@ python3 /usr/local/DNA/mcp/install_to_ccswitch.py --apps codex,agy,opencode,dsh
 | `delete_history` | `confirm: true` | 仅在用户明确确认后永久删除该工程的本地版本历史，保留当前文件，不恢复任何版本 |
 | `commit` / `log` | `message, reason?` / `limit?` | 保存修改 / 查看历史 |
 | `branches` / `branch` / `switch` | 无 / `name` / `branch` | 列出、创建、切换本地分支 |
-| `diff` | `base?, target?, path?` | 比较版本，可限定相对文件路径 |
-| `preview` / `return` | `revision` / 无 | 临时检出历史版本 / 返回分支 |
-| `rollback` | `revision, message?` | 恢复快照；保留回滚历史 |
+| `diff` | `base?, target?, path?, working?` | 比较历史提交；用 `working: true` 比较当前文件与基准提交（默认 HEAD，不传 target）。指定 `path` 查看单个文件的文本增删行或二进制摘要 |
+| `preview` / `return` | `revision` / 无 | 在当前分支新增抵消提交，内容与所选快照一致 / 再提交一次以恢复首次临时回退前的内容；普通返回拒绝丢弃未提交修改 |
+| `return_head` | `confirm: true` | 丢弃待提交的修改和新增文件，恢复当前分支最新提交；在临时回退中则恢复首次回退前的内容并记录返回提交。须事先获得用户明确确认。 |
+| `rollback` | `revision, confirm: true` | 永久回退：将当前分支移到选中的祖先提交，从该分支历史移除后续提交，不创建抵消提交。不改动其他分支或标签。必须先取得用户明确确认 |
 | `tags` / `tag` | 无 / `name, revision?` | 查看标签 / 标记本地版本 |
 | `merge` | `branch, message?` | 把指定分支合入当前分支 |
 | `resolve` | `path, choice` | 对一个冲突文件采用当前分支 `ours`、对方分支 `theirs` 或已手动编辑的 `working` 内容 |

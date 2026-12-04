@@ -26,9 +26,9 @@ class LocalHistory(unittest.TestCase):
         edited=self.act('commit',message='revision',reason='because')['head']
         self.assertIn('+revision',self.act('diff',path=self.f.name)['diff']);self.assertIn('Binary',self.act('diff',path=apk.name)['diff'])
         self.assertTrue(self.act('preview',revision='baseline')['preview']); self.assertFalse(apk.exists())
-        self.assertEqual(self.act('return')['head'],edited);self.assertTrue(apk.exists())
-        restored=self.act('rollback',revision=initial)['head'];self.assertNotEqual(restored,initial)
-        self.assertEqual(self.act('log')['commits'][0]['parents'],[edited]);self.assertEqual(self.f.read_text(),'original\n')
+        self.assertNotEqual(self.act('return')['head'],edited);self.assertTrue(apk.exists())
+        restored=self.act('rollback',revision=initial,confirm=True)['head'];self.assertEqual(restored,initial)
+        self.assertEqual([r['hash'] for r in self.act('log')['commits']],[initial]);self.assertEqual(self.f.read_text(),'original\n')
 
     def test_delete_requires_confirmation_and_managed_repository(self):
         self.act('init'); meta=self.root/'.git'; head=(meta/'HEAD').read_bytes()

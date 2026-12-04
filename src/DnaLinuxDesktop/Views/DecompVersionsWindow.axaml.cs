@@ -12,7 +12,8 @@ public partial class DecompVersionsWindow : Window
     private readonly DecompVersionService _service = null!;
     private readonly LocalizationService _l = LocalizationService.Instance;
     private VersionResult? _state;
-    private bool _busy;
+    private bool _busy, _updatingSelection;
+    private int _listGeneration, _patchGeneration;
     public bool WorktreeChanged { get; private set; }
 
     public DecompVersionsWindow() { InitializeComponent(); }
@@ -21,38 +22,82 @@ public partial class DecompVersionsWindow : Window
     {
         _service = new(decompPath);
         DataContext = _l;
-        Opened += async (_, _) => await Run(Load);
-        Closing += (_, e) => { if (_busy) e.Cancel = true; };
+        AttachMotion();
         Branches.SelectionChanged += (_, _) => UpdateButtons();
     }
 
-    private async Task Run(Func<Task> action)
+    private async Task Run(Func<Task> action, bool readOnly = false)
     {
-        if (_busy) return;
+        if (_busy || _closed) return;
+        _readOnlyLoad = readOnly;
         _busy = true;
         Panel.IsEnabled = false;
         Notice.Text = _l["VerLoading"];
-        try { await action(); Notice.Text = ""; }
-        catch (Exception ex) { Notice.Text = ex.Message; }
-        finally { _busy = false; Panel.IsEnabled = true; }
+        try { await action(); if (!_closed) Notice.Text = ""; }
+        catch (Exception ex) { if (!_closed) Notice.Text = ex.Message; }
+        finally { _busy = _readOnlyLoad = false; if (!_closed) Panel.IsEnabled = true; }
     }
 
-    private async Task Load()
+    private Task Load() => Load(false);
+
+    private async Task Load(bool selectHead)
     {
         var state = await _service.RunAsync("overview");
+        if (_closed) return;
+        var changedView = _state != null && _state.Initialized != state.Initialized;
+        _listGeneration++; _patchGeneration++;
         _state = state;
         Setup.IsVisible = !state.Initialized;
         Dashboard.IsVisible = state.Initialized;
+        if (changedView) Reveal(state.Initialized ? Dashboard : Setup);
         if (!state.Initialized) { Summary.Text = "decomp"; return; }
-        var selected = (Commits.SelectedItem as VersionCommit)?.Hash;
+        var selected = selectHead ? state.Head : (Commits.SelectedItem as VersionCommit)?.Hash ?? state.Head;
+        _updatingSelection = true;
         Commits.ItemsSource = state.Commits;
         Commits.SelectedItem = state.Commits.FirstOrDefault(c => c.Hash == selected) ?? state.Commits.FirstOrDefault();
         Branches.ItemsSource = state.Branches;
         Branches.SelectedItem = state.Branches.FirstOrDefault(b => b.Current);
-        Changes.ItemsSource = state.Changes;
+        DiffScope.SelectedIndex = state.Dirty ? 0 : 1;
+        _updatingSelection = false;
         Summary.Text = string.Join("   ·   ", state.Preview ? $"{_l["VerPreviewing"]}: {state.ReturnBranch}" : state.Branch,
             state.Head?[..Math.Min(10,state.Head.Length)], state.Merging ? _l["VerMerging"] : state.Dirty ? _l["VerDirty"] : _l["VerClean"]);
         UpdateButtons();
+        await ReloadFiles();
+    }
+
+    private async Task ReloadFiles()
+    {
+        var seq = ++_listGeneration;
+        _patchGeneration++;
+        Changes.ItemsSource = null;
+        Patch.Text = _l["VerLoading"];
+        if (_state is not { Initialized:true }) return;
+        try {
+            var files = DiffScope.SelectedIndex == 0 ? (await _service.RunAsync("diff", new { working = true })).Files : Commits.SelectedItem is VersionCommit c
+                ? (await _service.RunAsync("diff", new { target = c.Hash })).Files : [];
+            if (seq != _listGeneration) return;
+            Changes.ItemsSource = files;
+            if (files.Length == 0) Patch.Text = _l[DiffScope.SelectedIndex == 0 ? "VerClean" : "VerNoDiff"];
+            else Changes.SelectedIndex = 0;
+        } catch (Exception ex) { if (seq == _listGeneration) Patch.Text = ex.Message; }
+    }
+
+    private async void FileSelected(object? sender, SelectionChangedEventArgs e)
+    {
+        var seq = ++_patchGeneration;
+        if (Changes.SelectedItem is not VersionFile f) return;
+        Patch.Text = _l["VerLoading"];
+        try {
+            object args = DiffScope.SelectedIndex == 0 ? new { working = true, path = f.Path }
+                : new { target = (Commits.SelectedItem as VersionCommit)?.Hash, path = f.Path };
+            var result = await _service.RunAsync("diff", args);
+            if (seq == _patchGeneration) { Patch.Text = VersionDiffWindow.FormatPatch(result, _l); Reveal(Patch); }
+        } catch (Exception ex) { if (seq == _patchGeneration) Patch.Text = ex.Message; }
+    }
+
+    private async void ScopeChanged(object? sender, SelectionChangedEventArgs e)
+    {
+        if (!_updatingSelection && _state?.Initialized == true) await ReloadFiles();
     }
 
     private void UpdateButtons()
@@ -65,7 +110,8 @@ public partial class DecompVersionsWindow : Window
         BranchButton.IsEnabled = clean;
         SwitchButton.IsEnabled = clean && Branches.SelectedItem is VersionBranch { Current:false };
         ReturnButton.IsVisible = s.Preview;
-        ReturnButton.IsEnabled = !s.Dirty;
+        ReturnButton.IsEnabled = !s.Dirty && !s.Merging && s.ReturnBranch != null;
+        HeadButton.IsEnabled = !s.Merging && (s.Dirty || s.Preview) && (s.Preview ? s.ReturnBranch : s.Branch) != null;
         DiffButton.IsEnabled = selected != null;
         PreviewButton.IsEnabled = RestoreButton.IsEnabled = clean && selected != null && selected.Hash != s.Head;
     }
@@ -82,11 +128,17 @@ public partial class DecompVersionsWindow : Window
         finally { timer.Stop(); }
         Notice.Text = _l["VerLoading"];
         WorktreeChanged |= changesTree;
-        await Load();
+        await Load(selectHead: true);
     }
 
-    private void CommitSelected(object? s, SelectionChangedEventArgs e) => UpdateButtons();
-    private async void RefreshClick(object? s, RoutedEventArgs e) => await Run(Load);
+    private async void CommitSelected(object? s, SelectionChangedEventArgs e)
+    {
+        if (_updatingSelection || _state?.Initialized != true) return;
+        UpdateButtons();
+        if (DiffScope.SelectedIndex != 1) DiffScope.SelectedIndex = 1;
+        else await ReloadFiles();
+    }
+    private async void RefreshClick(object? s, RoutedEventArgs e) => await Run(Load, readOnly: true);
     private async void InitClick(object? s, RoutedEventArgs e) => await Run(async () => {
         if (await Prompt("VerInit", "VerSetupHint") != null) await Change("init");
     });
@@ -106,6 +158,10 @@ public partial class DecompVersionsWindow : Window
         if (Branches.SelectedItem is VersionBranch b && await Prompt("VerSwitch", "VerSwitchHint", detail:b.Name) != null)
             await Change("switch", new { branch = b.Name }, true);
     });
+    private async void HeadClick(object? s, RoutedEventArgs e) => await Run(async () => {
+        if (await Prompt("VerHead", "VerHeadHint", detail: _state?.ReturnBranch ?? _state?.Branch) != null)
+            await Change("return_head", new { confirm = true }, true);
+    });
     private async void ReturnClick(object? s, RoutedEventArgs e) => await Run(async () => {
         if (await Prompt("VerReturn", "VerReturnHint", detail:_state?.ReturnBranch) != null) await Change("return", changesTree:true);
     });
@@ -114,8 +170,8 @@ public partial class DecompVersionsWindow : Window
     private async Task Restore(bool permanent) => await Run(async () => {
         if (Commits.SelectedItem is not VersionCommit c) return;
         var key = permanent ? "VerRestore" : "VerPreview";
-        if (await Prompt(key, key + "Hint", detail:$"{c.ShortHash} · {c.Title}") != null)
-            await Change(permanent ? "rollback" : "preview", new {revision = c.Hash}, true);
+        if (await Prompt(key, key + "Hint", detail:$"{_state?.Branch} → {c.ShortHash} · {c.Title}") != null)
+            await Change(permanent ? "rollback" : "preview", permanent ? new { revision = c.Hash, confirm = true } : (object)new { revision = c.Hash }, true);
     });
 
     private async Task<string[]?> Prompt(string title, string hint, string? field = null, string? optional = null, string? detail = null)

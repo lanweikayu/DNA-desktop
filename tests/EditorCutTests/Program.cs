@@ -15,14 +15,17 @@ int errors = 0;
 bool completed = false;
 Dispatcher.UIThread.Post(async () =>
 {
-    foreach (bool useMenu in new[] { true, false })
+    if (!args.Contains("--versions-only"))
     {
-        try { await CheckCut(useMenu); }
-        catch (Exception ex) { Console.Error.WriteLine($"FAIL {(useMenu ? "context menu" : "Ctrl+X")}: {ex}"); errors++; }
+        foreach (bool useMenu in new[] { true, false })
+        {
+            try { await CheckCut(useMenu); }
+            catch (Exception ex) { Console.Error.WriteLine($"FAIL {(useMenu ? "context menu" : "Ctrl+X")}: {ex}"); errors++; }
+        }
+        try { HistoryTests.Run(); }
+        catch (Exception ex) { Console.Error.WriteLine($"FAIL history: {ex}"); errors++; }
     }
-    try { HistoryTests.Run(); }
-    catch (Exception ex) { Console.Error.WriteLine($"FAIL history: {ex}"); errors++; }
-    try { await VersionWindowTests.Run(); }
+    try { await CaptionTests.Run(); await VersionWindowTests.Run(); }
     catch (Exception ex) { Console.Error.WriteLine($"FAIL version window: {ex}"); errors++; }
     completed = true;
     stop.Cancel();

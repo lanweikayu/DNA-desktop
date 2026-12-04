@@ -11,6 +11,7 @@ import shutil
 import stat
 import subprocess
 import sys
+import tempfile
 
 
 class VersionError(ValueError):
@@ -97,12 +98,26 @@ class History:
         return text(self.git('rev-parse','--verify',ref+'^{commit}')).strip()
 
     def state(self):
-        result = self.git('symbolic-ref','--quiet','--short','HEAD',check=False)
-        branch = text(result.stdout).strip() or None
+        result = self.git('symbolic-ref','--quiet','HEAD',check=False)
+        # --short can report heads/main when a tag is also named main.
+        branch = text(result.stdout).strip()[len('refs/heads/'):] or None
+        origin = original_tip = None
+        if self.preview_file.exists():
+            record = self.preview_file.read_text().splitlines()
+            if len(record) == 2:
+                origin, original_tip = record
+                require(branch == origin and re.fullmatch('[0-9a-f]{40}', original_tip),
+                        'Temporary rollback record does not match the current branch')
+                require(not self.git('merge-base','--is-ancestor',original_tip,'HEAD',check=False).returncode,
+                        'Temporary rollback origin is no longer an ancestor')
+            elif branch is None:
+                require(len(record) == 1, 'Invalid legacy preview record')
+                origin = record[0]
         raw = self.git('status','--porcelain=v1','--no-renames','-z','--untracked-files=all','--ignored=matching')
         changes = [dict(status=text(line[:2]).strip(),path=text(line[3:])) for line in raw.split(b'\0') if line]
         return dict(initialized=True, branch=branch, head=self.rev('HEAD'), dirty=bool(changes), changes=changes,
-                    preview=branch is None, return_branch=self.preview_file.read_text() if self.preview_file.exists() else None,
+                    preview=branch is None or original_tip is not None, return_branch=origin, preview_branch=origin,
+                    return_revision=original_tip,
                     merging=(self.meta/'MERGE_HEAD').exists())
 
     def snapshot(self, msg, empty=False):
@@ -133,47 +148,172 @@ class History:
             sha,short,date,parents,msg=map(text,rows[i:i+5]);result.append(dict(hash=sha,short_hash=short,date=date,parents=parents.split(),message=msg.rstrip('\n')))
         return result
 
+    PREVIEW_LIMIT = 1024 * 1024
+    PATCH_LIMIT = 65536
+
+    def work_file(self, path, read=False):
+        """Inspect the file itself, never following a ROM symlink (including ancestors)."""
+        parts = self.path(path).split('/')
+        directory = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+        with contextlib.ExitStack() as stack:
+            def opened(name, flags, parent=None):
+                fd = os.open(name, flags, dir_fd=parent)
+                stack.callback(os.close, fd)
+                return fd
+            fd = opened(self.root, directory)
+            try:
+                for part in parts[:-1]:
+                    fd = opened(part, directory, fd)
+                name = parts[-1]
+                st = os.stat(name, dir_fd=fd, follow_symlinks=False)
+                if stat.S_ISLNK(st.st_mode):
+                    data = os.fsencode(os.readlink(name, dir_fd=fd))
+                    return len(data), data if read else None
+                if not stat.S_ISREG(st.st_mode):
+                    return None, None
+                if not read or st.st_size > self.PREVIEW_LIMIT:
+                    return st.st_size, None
+                file_fd = opened(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, fd)
+                require(stat.S_ISREG(os.fstat(file_fd).st_mode), 'File changed during preview')
+                with os.fdopen(file_fd, 'rb', closefd=False) as stream:
+                    data = stream.read(self.PREVIEW_LIMIT + 1)
+                return len(data), data
+            except (FileNotFoundError, NotADirectoryError):
+                return None, None
+
+    @staticmethod
+    def preview_lines(data):
+        # Android XML may be UTF-16; a NUL byte alone is not a binary test for BOM text.
+        encoding = ('utf-32' if data.startswith((b'\xff\xfe\0\0', b'\0\0\xfe\xff')) else
+                    'utf-16' if data.startswith((b'\xff\xfe', b'\xfe\xff')) else 'utf-8')
+        value = data.decode(encoding)
+        if any(ord(ch) < 32 and ch not in '\t\n\r\f' for ch in value):
+            raise ValueError('Binary data')
+        return value.splitlines(keepends=True)
+
     def diff(self, args):
-        target=self.rev(args.get('target') or 'HEAD')
-        if args.get('base'):
-            base=self.rev(args['base'])
+        working = args.get('working', False)
+        require(type(working) is bool, 'working must be a boolean')
+        require(not working or not args.get('target'), 'Working comparison cannot specify a target revision')
+        target = None if working else self.rev(args.get('target') or 'HEAD')
+        if args.get('base') or working:
+            base = self.rev(args.get('base') or 'HEAD')
         else:
-            parents=text(self.git('show','-s','--format=%P',target)).split()
-            base=parents[0] if parents else text(self.git('hash-object','-w','-t','tree','--stdin')).strip()
-        path=args.get('path')
-        extra=[] if path is None else [self.path(path)]
-        rows=self.git('diff','--raw','--abbrev=40','--no-renames','-z',base,target,'--',*extra).rstrip(b'\0').split(b'\0')
-        entries=[]; blobs=set()
-        for header,name in zip(rows[::2],rows[1::2]):
-            _,_,old,new,status=text(header).split(); old=None if old=='0'*40 else old; new=None if new=='0'*40 else new
-            entries.append(dict(path=text(name),status=status,old_blob=old,new_blob=new))
-            blobs.update(h for h in [old,new] if h)
-        sizes={}
+            parents = text(self.git('show', '-s', '--format=%P', target)).split()
+            base = parents[0] if parents else text(self.git('hash-object', '-t', 'tree', '--stdin')).strip()
+        path = args.get('path')
+        extra = [] if path is None else [self.path(path)]
+        rows = self.git('diff', '--raw', '--abbrev=40', '--no-renames', '-z', base,
+                        *([target] if target else []), '--', *extra).rstrip(b'\0').split(b'\0')
+        files = {}
+        blobs = set()
+        for header, name in zip(rows[::2], rows[1::2]):
+            _, _, old, new, status = text(header).split()
+            old = None if old == '0'*40 else old
+            new = None if new == '0'*40 else new
+            files[text(name)] = dict(path=text(name), status=status, old_blob=old, new_blob=new)
+            blobs.update(h for h in (old, new) if h)
+        if working:
+            # Snapshot uses git add --force, so list ignored files too (no exclude rules).
+            for name in self.git('ls-files', '--others', '-z', '--', *extra).split(b'\0'):
+                if name:
+                    key = text(name)
+                    if key in files:
+                        files[key]['status'] = 'M' if files[key]['old_blob'] else 'A'
+                    else:
+                        files[key] = dict(path=key, status='A', old_blob=None, new_blob=None)
+        sizes = {}
         if blobs:
-            batch=self.git('cat-file','--batch-check=%(objectname) %(objectsize)',data=('\n'.join(blobs)+'\n').encode())
-            sizes={h:int(n) for h,n in (line.split() for line in text(batch).splitlines())}
-        for e in entries:
-            e.update(old_size=sizes.get(e['old_blob']),new_size=sizes.get(e['new_blob']))
-        patch=''; truncated=False
-        if path and entries:
-            e=entries[0]; maximum=max(e['old_size'] or 0,e['new_size'] or 0)
-            if maximum<=256*1024:
-                sides=[self.git('cat-file','blob',e[k]) if e[k] else b'' for k in ('old_blob','new_blob')]
-                try:
-                    require(not any(b'\0' in b for b in sides),'Binary file')
-                    lines=[b.decode().splitlines(True) for b in sides]
-                    patch=''.join(difflib.unified_diff(*lines,fromfile='a/'+path,tofile='b/'+path))
-                except (UnicodeError, VersionError):
-                    patch='Binary file changed'
+            batch = self.git('cat-file', '--batch-check=%(objectname) %(objectsize)',
+                             data=('\n'.join(blobs)+'\n').encode())
+            sizes = {h:int(n) for h,n in (line.split() for line in text(batch).splitlines())}
+        live = None
+        for e in files.values():
+            e.update(old_size=sizes.get(e['old_blob']), new_size=sizes.get(e['new_blob']))
+            if working:
+                e['new_size'], data = self.work_file(e['path'], read=path == e['path'])
+                if path == e['path']:
+                    live = data
+        patch, kind, truncated = '', 'none', False
+        if path in files:
+            e = files[path]
+            if max(e['old_size'] or 0, e['new_size'] or 0) > self.PREVIEW_LIMIT:
+                kind, patch, truncated = 'large', 'Large file: content preview omitted', True
             else:
-                patch='Large file: content preview omitted'; truncated=True
-            if len(patch)>65536: patch=patch[:65536];truncated=True
-        return dict(files=entries,diff=patch,truncated=truncated)
+                def blob(h):
+                    return self.git('cat-file', 'blob', h) if h else b''
+                before = blob(e['old_blob'])
+                after = (live or b'') if working else blob(e['new_blob'])
+                try:
+                    lines = self.preview_lines(before), self.preview_lines(after)
+                except ValueError:
+                    kind, patch = 'binary', 'Binary file changed'
+                else:
+                    src = '/dev/null' if e['old_size'] is None else 'a/'+path
+                    dst = '/dev/null' if e['new_size'] is None else 'b/'+path
+                    kind = 'text'
+                    for line in difflib.unified_diff(*lines, fromfile=src, tofile=dst):
+                        if not line.endswith('\n'):
+                            line += '\n\\ No newline at end of file\n'
+                        patch += line
+                        if len(patch) > self.PATCH_LIMIT:
+                            patch, truncated = patch[:self.PATCH_LIMIT], True
+                            break
+                    if not patch:
+                        kind = 'metadata'
+                        patch = ('Empty file added' if e['old_size'] is None else
+                                 'Empty file removed' if e['new_size'] is None else
+                                 'File metadata or encoding changed; no line changes')
+        return dict(files=[files[p] for p in sorted(files)], diff=patch, kind=kind, truncated=truncated)
 
     def path(self,value):
         require(isinstance(value,str) and value and not Path(value).is_absolute() and
                 all(x not in ('','.','..') and x.casefold()!='.git' for x in value.split('/')), 'Invalid relative path')
         return value
+
+    def save_origin(self, branch, revision):
+        # Atomic replacement prevents a partial record after a process restart.
+        with tempfile.NamedTemporaryFile(mode='w', dir=self.meta, delete=False) as tmp:
+            tmp.write(branch+'\n'+revision+'\n')
+        os.replace(tmp.name, self.preview_file)
+
+    def restore_commit(self, revision, message):
+        self.git('read-tree','-m','-u','HEAD',revision)
+        self.git('commit','--allow-empty','-m',message)
+
+    def return_head(self, state):
+        name = self.name(state['branch'] or state['return_branch'])
+        ref = 'refs/heads/'+name
+        tip = text(self.git('show-ref','--verify','--hash',ref)).strip()
+        target = state['return_revision'] or tip
+        require(not any((self.meta/p).exists() for p in ('index.lock','HEAD.lock')), 'Repository is busy')
+        # Refuse bind mounts too: Git must never delete files on another tree.
+        root = os.fsencode(self.root)
+        for line in Path('/proc/self/mountinfo').read_bytes().splitlines():
+            mount = re.sub(rb'\\\\([0-7]{3})', lambda m: bytes([int(m[1], 8)]), line.split()[4])
+            require(not mount.startswith(root+b'/'), 'Mounted project content is not supported')
+        self.tree_guard()
+        self.git('read-tree','--reset','-n','-u',target)
+        # Restore tracked files before deleting unrelated untracked files. Git's
+        # reset-style checkout also handles untracked objects blocking target paths.
+        if state['return_revision']:
+            self.git('read-tree','--reset','-u',target)
+        else:
+            self.git('switch','--discard-changes','--no-guess','--',name)
+        # Like status and snapshot, count ignored files too. Give clean literal
+        # file paths so unrelated empty ROM directories are not removed by -d.
+        pending = self.git('ls-files','--others','-z').split(b'\0')
+        batch = []; size = 0
+        for path in pending:
+            if not path: continue
+            batch.append(path); size += len(path) + 8
+            if size >= 65536:
+                self.git('clean','-fx','--',*batch); batch = []; size = 0
+        if batch: self.git('clean','-fx','--',*batch)
+        if state['return_revision']:
+            self.git('commit','--allow-empty','-m','Return to '+target[:12])
+        if state['preview']: self.preview_file.unlink()
+        return self.state()
 
     def run(self, action, args):
         require(isinstance(args,dict),'Expected JSON object')
@@ -233,22 +373,38 @@ class History:
                         self.git('rm','--',p);return self.state()
                 self.git('add','-A','--',p);return self.state()
             require(not s['merging'],'Finish or abort the current merge first')
+            if action=='return_head':
+                require(args.get('confirm') is True,'Returning to HEAD requires explicit confirmation')
+                require(s['branch'] or s['return_branch'],'No recorded preview branch to return to')
+                return self.return_head(s)
             if action=='commit':
                 require(not s['preview'],'Return to a branch before committing');self.snapshot(message(None));return self.state()
             require(not s['dirty'],'Uncommitted changes: commit or move them before changing versions')
             self.tree_guard()
             if action=='return':
-                require(s['preview'] and s['return_branch'],'No preview to return from')
-                name=self.name(s['return_branch']);self.git('switch','--no-guess',name);self.preview_file.unlink()
+                require(s['preview'] and s['return_branch'],'No recorded preview branch to return to')
+                if s['return_revision']:
+                    self.restore_commit(s['return_revision'],message('Return to '+s['return_revision'][:12]))
+                else:  # Old detached preview: the origin branch never moved.
+                    self.git('switch','--no-guess','--',self.name(s['return_branch']))
+                self.preview_file.unlink()
+            elif action=='preview':
+                rev=self.rev(args.get('revision')); msg=message('Temporary rollback to '+rev[:12])
+                if not s['branch']:
+                    # Upgrade an old detached preview before appending the first commit.
+                    require(s['return_branch'],'No recorded preview branch to return to')
+                    self.git('switch','--no-guess','--',self.name(s['return_branch']))
+                    s=self.state()
+                if not s['return_revision']: self.save_origin(s['branch'],s['head'])
+                self.restore_commit(rev,msg)
             else:
                 require(not s['preview'],'Return from preview first')
-                if action=='preview':
-                    rev=self.rev(args.get('revision'));self.preview_file.write_text(s['branch'])
-                    try: self.git('switch','--detach',rev)
-                    except BaseException: self.preview_file.unlink();raise
-                elif action=='rollback':
-                    target=self.rev(args.get('revision'));msg=message('Restore '+target[:12]);self.git('read-tree','-m','-u','HEAD',target)
-                    self.git('commit','--allow-empty','-m',msg)
+                if action=='rollback':
+                    require(args.get('confirm') is True,'Permanent rollback requires explicit confirmation')
+                    target=self.rev(args.get('revision'))
+                    require(not self.git('merge-base','--is-ancestor',target,s['head'],check=False).returncode,
+                            'Permanent rollback target must be an ancestor of the current branch')
+                    self.git('reset','--keep',target)
                 elif action=='branch': self.git('branch',self.name(args.get('name')))
                 elif action=='switch': self.git('switch','--no-guess',self.name(args.get('branch')))
                 elif action=='merge':

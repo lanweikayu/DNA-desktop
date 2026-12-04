@@ -1,22 +1,94 @@
-<Window xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        xmlns:s="using:DnaLinuxDesktop.Services" x:Class="DnaLinuxDesktop.Views.DecompVersionsWindow"
-        x:CompileBindings="False" Width="900" Height="660" MinWidth="720" MinHeight="520"
-        WindowStartupLocation="CenterOwner" Title="{Binding [MenuVersions]}">
-  <Grid x:Name="Panel" Margin="22" RowDefinitions="Auto,Auto,*,Auto">
-    <Grid ColumnDefinitions="*,Auto"><TextBlock Text="{Binding [MenuVersions]}" FontSize="24" FontWeight="Bold"/><Button x:Name="RefreshButton" Grid.Column="1" Content="{Binding [Refresh]}" Click="RefreshClick"/></Grid>
-    <TextBlock Grid.Row="1" x:Name="Summary" TextWrapping="Wrap"/>
-    <StackPanel Grid.Row="2" Name="Setup" IsVisible="False" VerticalAlignment="Center" HorizontalAlignment="Center" Spacing="14" MaxWidth="460">
-      <TextBlock Text="{Binding [VerSetup]}" FontSize="18" FontWeight="SemiBold"/><TextBlock Text="{Binding [VerSetupHint]}" TextWrapping="Wrap"/>
-      <Button x:Name="InitButton" Content="{Binding [VerInit]}" Click="InitClick"/>
-    </StackPanel>
-    <Grid Grid.Row="2" x:Name="Dashboard" IsVisible="False" RowDefinitions="Auto,*,Auto">
-      <WrapPanel><ComboBox x:Name="Branches" MinWidth="150" MaxWidth="280" Margin="0,0,6,6"/><Button Content="{Binding [VerSwitch]}" x:Name="SwitchButton" Click="SwitchClick" Margin="0,0,6,6"/><Button Content="{Binding [VerNewBranch]}" x:Name="BranchButton" Click="BranchClick" Margin="0,0,6,6"/><Button Content="{Binding [VerReturn]}" x:Name="ReturnButton" Click="ReturnClick" Margin="0,0,6,6"/></WrapPanel>
-      <Grid Grid.Row="1" ColumnDefinitions="*,*">
-        <Grid RowDefinitions="Auto,*,Auto"><TextBlock Text="{Binding [VerHistory]}" FontWeight="Bold"/><ListBox Grid.Row="1" x:Name="Commits" SelectionChanged="CommitSelected"><ListBox.ItemTemplate><DataTemplate x:DataType="s:VersionCommit"><StackPanel Spacing="2"><TextBlock Text="{Binding Title}" TextTrimming="CharacterEllipsis"/><TextBlock Text="{Binding Caption}" FontSize="11" Opacity="0.7"/></StackPanel></DataTemplate></ListBox.ItemTemplate></ListBox><TextBlock Grid.Row="2" x:Name="CommitMessage" MaxHeight="80" TextWrapping="Wrap"/></Grid>
-        <Grid Grid.Column="1" RowDefinitions="Auto,*,Auto"><TextBlock Text="{Binding [VerChanges]}" FontWeight="Bold"/><ListBox Grid.Row="1" x:Name="Changes"/><Button Grid.Row="2" x:Name="CommitButton" Content="{Binding [VerCommit]}" Click="CommitClick"/></Grid>
+<Window xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" xmlns:v="using:DnaLinuxDesktop.Views" xmlns:s="using:DnaLinuxDesktop.Services" x:Class="DnaLinuxDesktop.Views.DecompVersionsWindow" x:CompileBindings="False" Width="1040" Height="720" MinWidth="720" MinHeight="520" SystemDecorations="BorderOnly" Icon="/Assets/dna-logo.png" Background="{DynamicResource AppBackgroundBrush}" WindowStartupLocation="CenterOwner" Title="{Binding [MenuVersions]}">
+  <Window.Styles>
+    <Style Selector="Border.version-card">
+      <Setter Property="Background" Value="{DynamicResource CardBackgroundBrush}"/>
+      <Setter Property="BorderBrush" Value="{DynamicResource CardBorderBrush}"/>
+      <Setter Property="BorderThickness" Value="1"/>
+      <Setter Property="CornerRadius" Value="10"/>
+      <Setter Property="Padding" Value="14"/>
+    </Style>
+  </Window.Styles>
+  <Grid x:Name="VersionShell" RowDefinitions="34,*" ClipToBounds="True">
+    <Border Background="{DynamicResource TitleBarBgBrush}" BorderBrush="{DynamicResource DividerBrush}" BorderThickness="0,0,0,1" PointerPressed="CaptionDrag" DoubleTapped="CaptionDoubleTap">
+      <Grid ColumnDefinitions="*,Auto">
+        <StackPanel Orientation="Horizontal" Spacing="8" Margin="14,0" VerticalAlignment="Center" IsHitTestVisible="False">
+          <PathIcon Data="{DynamicResource IconVersionGraph}" Width="15" Height="15" Foreground="{DynamicResource AccentPrimaryBrush}"/>
+          <TextBlock Text="{Binding [MenuVersions]}" FontSize="12.5" FontWeight="SemiBold" Foreground="{DynamicResource TitleBarFgBrush}"/>
+        </StackPanel>
+        <StackPanel Grid.Column="1" Orientation="Horizontal">
+          <Button Classes="caption-btn" x:Name="MinimizeCaptionButton" Height="33" ToolTip.Tip="{Binding [VerMinimize]}" Click="CaptionMinimize" AutomationProperties.Name="{Binding [VerMinimize]}">
+            <Canvas Width="12" Height="12" IsHitTestVisible="False"><Path Data="M0,5 H12 V7 H0 Z" Fill="{DynamicResource TitleBarFgBrush}"/></Canvas>
+          </Button>
+          <Button Classes="caption-btn" x:Name="MaximizeCaptionButton" Height="33" ToolTip.Tip="{Binding [VerMaximize]}" Click="CaptionMaximize" AutomationProperties.Name="{Binding [VerMaximize]}">
+            <Canvas Width="12" Height="12" IsHitTestVisible="False"><Path Data="M0,0 H12 V12 H0 Z M2,2 V10 H10 V2 Z" Fill="{DynamicResource TitleBarFgBrush}"/></Canvas>
+          </Button>
+          <Button Classes="caption-btn close" x:Name="CloseCaptionButton" Height="33" ToolTip.Tip="{Binding [Close]}" Click="CaptionClose" AutomationProperties.Name="{Binding [Close]}">
+            <Canvas Width="12" Height="12" IsHitTestVisible="False"><Path Data="M1,0 L6,5 L11,0 L12,1 L7,6 L12,11 L11,12 L6,7 L1,12 L0,11 L5,6 L0,1 Z" Fill="{DynamicResource TitleBarFgBrush}"/></Canvas>
+          </Button>
+        </StackPanel>
       </Grid>
-      <WrapPanel Grid.Row="2"><Button x:Name="DiffButton" Content="{Binding [VerDiff]}" Click="DiffClick" Margin="0,0,6,6"/><Button x:Name="PreviewButton" Content="{Binding [VerPreview]}" Click="PreviewClick" Margin="0,0,6,6"/><Button x:Name="RestoreButton" Content="{Binding [VerRestore]}" Click="RestoreClick" Margin="0,0,6,6"/><Button x:Name="DeleteHistoryButton" Content="{Binding [VerDeleteHistory]}" Click="DeleteHistoryClick" Margin="0,0,6,6"/></WrapPanel>
+    </Border>
+    <Grid Grid.Row="1" x:Name="Panel" RowDefinitions="Auto,*,Auto">
+      <Border Background="{DynamicResource PanelBackgroundBrush}" BorderBrush="{DynamicResource DividerBrush}" BorderThickness="0,0,0,1" Padding="20,10">
+        <Grid ColumnDefinitions="*,Auto">
+          <TextBlock x:Name="Summary" VerticalAlignment="Center" FontWeight="SemiBold" TextWrapping="Wrap" Margin="0,0,12,0"/>
+          <Button Grid.Column="1" Classes="tool-btn" x:Name="RefreshButton" Content="{Binding [Refresh]}" Click="RefreshClick"/>
+        </Grid>
+      </Border>
+      <Border Grid.Row="1" Classes="version-card" VerticalAlignment="Center" HorizontalAlignment="Center" Padding="24" IsVisible="{Binding #Setup.IsVisible}">
+        <StackPanel Name="Setup" IsVisible="False" Spacing="14" MaxWidth="460">
+          <TextBlock Text="{Binding [VerSetup]}" FontSize="18" FontWeight="SemiBold"/>
+          <TextBlock Text="{Binding [VerSetupHint]}" TextWrapping="Wrap"/>
+          <Button Classes="primary-btn" x:Name="InitButton" Content="{Binding [VerInit]}" Click="InitClick"/>
+        </StackPanel>
+      </Border>
+      <Grid Grid.Row="1" Margin="16,12,16,0" x:Name="Dashboard" IsVisible="False" RowDefinitions="Auto,*,Auto">
+        <WrapPanel>
+          <ComboBox x:Name="Branches" MinWidth="150" MaxWidth="280" Margin="0,0,6,6"/>
+          <Button Classes="tool-btn" Content="{Binding [VerSwitch]}" x:Name="SwitchButton" Click="SwitchClick" Margin="0,0,6,6"/>
+          <Button Classes="tool-btn" Content="{Binding [VerNewBranch]}" x:Name="BranchButton" Click="BranchClick" Margin="0,0,6,6"/>
+          <Button Classes="tool-btn" Content="{Binding [VerHead]}" x:Name="HeadButton" Click="HeadClick" Margin="0,0,6,6"/>
+          <Button Classes="tool-btn" Content="{Binding [VerReturn]}" x:Name="ReturnButton" Click="ReturnClick" Margin="0,0,6,6"/>
+        </WrapPanel>
+        <Grid Grid.Row="1" ColumnDefinitions="2*,3*">
+          <Border Classes="version-card" Margin="0,4,6,10">
+            <Grid RowDefinitions="Auto,*,Auto">
+              <TextBlock Text="{Binding [VerHistory]}" FontWeight="Bold"/>
+              <ListBox Grid.Row="1" Margin="0,8" x:Name="Commits" SelectionChanged="CommitSelected">
+                <ListBox.ItemTemplate>
+                  <DataTemplate x:DataType="s:VersionCommit">
+                    <StackPanel Spacing="2">
+                      <TextBlock Text="{Binding Title}" TextTrimming="CharacterEllipsis"/>
+                      <TextBlock Text="{Binding Caption}" FontSize="11" Opacity="0.7"/>
+                    </StackPanel>
+                  </DataTemplate>
+                </ListBox.ItemTemplate>
+              </ListBox>
+              <TextBlock Grid.Row="2" x:Name="CommitMessage" MaxHeight="80" TextWrapping="Wrap"/>
+            </Grid>
+          </Border>
+          <Border Grid.Column="1" Classes="version-card" Margin="6,4,0,10">
+            <Grid RowDefinitions="Auto,2*,3*,Auto">
+              <ComboBox x:Name="DiffScope" HorizontalAlignment="Stretch" SelectionChanged="ScopeChanged">
+                <ComboBoxItem Content="{Binding [VerChanges]}"/>
+                <ComboBoxItem Content="{Binding [VerCommitChanges]}"/>
+              </ComboBox>
+              <ListBox Grid.Row="1" Margin="0,8,0,0" x:Name="Changes" SelectionChanged="FileSelected"/>
+              <ScrollViewer Grid.Row="2" Margin="0,6" HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Auto">
+                <v:DiffTextView x:Name="Patch"/>
+              </ScrollViewer>
+              <Button Grid.Row="3" Classes="primary-btn" x:Name="CommitButton" Content="{Binding [VerCommit]}" Click="CommitClick"/>
+            </Grid>
+          </Border>
+        </Grid>
+        <WrapPanel Grid.Row="2">
+          <Button Classes="tool-btn" x:Name="DiffButton" Content="{Binding [VerDiff]}" Click="DiffClick" Margin="0,0,6,6"/>
+          <Button Classes="tool-btn" x:Name="PreviewButton" Content="{Binding [VerPreview]}" Click="PreviewClick" Margin="0,0,6,6"/>
+          <Button Classes="tool-btn" x:Name="RestoreButton" Content="{Binding [VerRestore]}" Click="RestoreClick" Margin="0,0,6,6"/>
+          <Button Classes="danger-btn" Padding="9,5" FontSize="12" x:Name="DeleteHistoryButton" Content="{Binding [VerDeleteHistory]}" Click="DeleteHistoryClick" Margin="0,0,6,6"/>
+        </WrapPanel>
+      </Grid>
+      <TextBlock Grid.Row="2" Margin="16,0,16,6" Foreground="{DynamicResource MutedTextBrush}" x:Name="Notice" TextWrapping="Wrap" MaxHeight="90"/>
     </Grid>
-    <TextBlock Grid.Row="3" x:Name="Notice" TextWrapping="Wrap" MaxHeight="90"/>
   </Grid>
 </Window>

@@ -40,6 +40,8 @@ public sealed record VersionResult
     public bool Dirty { get; init; }
     public bool Preview { get; init; }
     public bool Merging { get; init; }
+    public string? PreviewBranch { get; init; }
+    public string? Kind { get; init; }
     public string? ReturnBranch { get; init; }
     public string? Branch { get; init; }
     public string? Head { get; init; }

@@ -1265,14 +1265,15 @@ _VERSION_ACTIONS = {
     "delete_history": (("confirm",), ()), "status": ((), ()), "init": ((), ("message",)),
     "commit": (("message",), ("reason",)), "log": ((), ("limit",)),
     "branches": ((), ()), "branch": (("name",), ()), "switch": (("branch",), ()),
-    "preview": (("revision",), ()), "return": ((), ()),
-    "rollback": (("revision",), ("message",)), "diff": ((), ("base", "target", "path")),
+    "preview": (("revision",), ()), "return": ((), ()), "return_head": (("confirm",), ()),
+    "rollback": (("revision", "confirm"), ()), "diff": ((), ("base", "target", "path", "working")),
     "merge": (("branch",), ("message",)), "merge_abort": ((), ()),
     "merge_continue": ((), ("message",)), "resolve": (("path", "choice"), ()),
     "tags": ((), ()), "tag": (("name",), ("revision",)),
 }
 _VERSION_FIELDS = {
-    "confirm": {"type": "boolean", "const": True, "description": "Explicit user confirmation to permanently remove local history only."},
+    "working": {"type": "boolean", "description": "Compare pending working files against base (defaults to HEAD); omit target."},
+    "confirm": {"type": "boolean", "const": True, "description": "Explicit confirmation for the selected destructive action: rollback truncates the current branch to an ancestor; delete_history removes history; return_head discards pending files and edits."},
     "message": {"type": "string", "description": "Commit or merge message."},
     "reason": {"type": "string", "description": "Optional reason for the commit."},
     "limit": {"type": "integer", "minimum": 1, "description": "Maximum history entries."},
@@ -1297,7 +1298,10 @@ def tool_decomp_versions(args: Dict[str, Any]) -> Any:
     for key, value in options.items():
         if key == "confirm":
             if value is not True:
-                raise ValueError("Deleting history requires confirm=true")
+                raise ValueError(f"{action} requires confirm=true")
+        elif key == "working":
+            if type(value) is not bool or (value and "target" in options):
+                raise ValueError("working must be boolean and working=true cannot include target")
         elif key == "limit":
             if type(value) is not int or value < 1:
                 raise ValueError("limit must be a positive integer")
@@ -1330,7 +1334,7 @@ def tool_decomp_versions(args: Dict[str, Any]) -> Any:
 TOOL_SPECS: List[Tuple[Dict[str, Any], Callable[[Dict[str, Any]], Any]]] = [
     ({"name": "dna_decomp_versions",
       "description": "Local-only decomp history. Explicit init opts in; status never initializes. "
-                     "Switch, preview, rollback, merge and resolve affect the worktree. No remote commands.",
+                     "preview adds a commit with the selected snapshot; return restores the original snapshot. Confirmed rollback moves the current branch to the selected ancestor. Confirmed return_head discards pending changes. diff shows file changes. No remote commands.",
       "inputSchema": {"type": "object", "properties": {
           "project": {"type": "string"}, "action": {"type": "string", "enum": list(_VERSION_ACTIONS)},
           **_VERSION_FIELDS}, "required": ["project", "action"], "additionalProperties": False,
@@ -1369,7 +1373,8 @@ TOOL_SPECS: List[Tuple[Dict[str, Any], Callable[[Dict[str, Any]], Any]]] = [
                 "type": "object",
                 "properties": {
                     "project": {"type": "string", "description": "Project name (e.g. DNA_test or test)."},
-                    "confirm": {"type": "boolean", "description": "Must be true to confirm deletion."},
+                    "working": {"type": "boolean", "description": "Compare pending working files against base (defaults to HEAD); omit target."},
+    "confirm": {"type": "boolean", "description": "Must be true to confirm deletion."},
                 },
                 "required": ["project", "confirm"],
                 "additionalProperties": False,
@@ -1738,7 +1743,8 @@ TOOL_SPECS: List[Tuple[Dict[str, Any], Callable[[Dict[str, Any]], Any]]] = [
                     "destination": {"type": "string", "description": "Destination path or new name inside the configured projects root (for rename/copy/move)."},
                     "target": {"type": "string", "description": "Symlink target string (for action='symlink')."},
                     "on_conflict": {"type": "string", "enum": ["error", "overwrite", "keep_both", "skip"], "description": "Conflict policy for rename/copy/move. Default: error."},
-                    "confirm": {"type": "boolean", "description": "Required true for action='delete'."},
+                    "working": {"type": "boolean", "description": "Compare pending working files against base (defaults to HEAD); omit target."},
+    "confirm": {"type": "boolean", "description": "Required true for action='delete'."},
                 },
                 "required": ["action", "path"],
                 "additionalProperties": False,
