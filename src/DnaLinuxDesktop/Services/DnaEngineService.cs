@@ -105,7 +105,7 @@ public class DnaEngineService
         }
         finally
         {
-            log.EndTask();
+            log.EndTask(ct);
         }
     }
 

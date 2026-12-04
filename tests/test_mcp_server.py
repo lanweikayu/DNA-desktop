@@ -7,7 +7,7 @@ Tests:
   - Strict boolean coercion (bool("false") footgun prevention)
   - Sandbox & symlink escape blocking, binary read guard, ZIP-Slip / TAR-Slip blocking
   - Full ROM pipeline via MCP: EXT4/EROFS repack -> Super -> lpunpack -> img-simg -> img-dat-br -> zst-img -> extract -> plugin
-  - Read-only sanity check against real ~/DNA/DNA_1 (zero modifications to DNA_1!)
+  - Project listing, scanning and version history on an isolated generated project
 """
 import io
 import json
@@ -15,6 +15,7 @@ import os
 import shutil
 import subprocess
 import sys
+import tempfile
 import tarfile
 import zipfile
 
@@ -263,17 +264,16 @@ def main():
         assert not err and f"PLUGIN_OK:{proj_name}:hello" in json.loads(txt)["stdout"], txt
         print("  [OK] [7/8] Full ROM pipeline (repack/super/simg/dat-br/zst/plugin) & binary guard verified")
 
-        # 8. Read-only live sanity check on real ~/DNA/DNA_1 if present (strictly read-only!)
-        if os.path.isdir(os.path.expanduser("~/DNA/DNA_1")):
-            err, txt = c.call_tool("dna_list_projects")
-            assert not err and any(p["name"] == "DNA_1" for p in json.loads(txt)["projects"])
-            err, txt = c.call_tool("dna_scan_project", {"project": "DNA_1", "kind": "logical_in"})
-            assert not err
-            vals = [x["value"] for x in json.loads(txt)["items"]]
-            assert "super.img" not in vals and "vendor_boot.img" not in vals and "system.img" in vals
-            err, txt = c.call_tool("dna_list_super", {"project": "DNA_1", "file": "super.img"})
-            assert not err and json.loads(txt)["count"] >= 1
-            print(f"  [OK] [8/8] Live read-only check on DNA_1 verified ({len(vals)} logical imgs, super parsed cleanly)")
+        # 8. The same generated project is visible to the scanner, Super reader and Git backend.
+        err, txt = c.call_tool("dna_list_projects")
+        assert not err and any(p["name"] == proj_name for p in json.loads(txt)["projects"])
+        err, txt = c.call_tool("dna_scan_project", {"project": proj_name, "kind": "logical_out"})
+        assert not err and "demo.img" in {p["value"] for p in json.loads(txt)["items"]}, txt
+        err, txt = c.call_tool("dna_decomp_versions", {"project": proj_name, "action": "init"})
+        assert not err and json.loads(txt)["initialized"], txt
+        err, txt = c.call_tool("dna_decomp_versions", {"project": proj_name, "action": "status"})
+        assert not err and not json.loads(txt)["dirty"], txt
+        print("  [OK] [8/8] Project listing, scan and packaged Git baseline verified")
 
         # Cleanup test project
         err, txt = c.call_tool("dna_delete_project", {"project": proj_name, "confirm": True})
@@ -293,4 +293,6 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    with tempfile.TemporaryDirectory(prefix="dna-mcp-e2e-") as home:
+        os.environ["HOME"] = home
+        main()

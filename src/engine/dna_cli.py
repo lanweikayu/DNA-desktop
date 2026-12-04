@@ -16,6 +16,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 from typing import List, Optional, Tuple
 
@@ -144,7 +145,7 @@ def get_dir_size(path: str, spare_percent: int = 1, inode_count: int = 0) -> int
 def read_info_lines(info_path: str) -> List[str]:
     if not os.path.isfile(info_path):
         return []
-    with open(info_path, "r", encoding="utf-8", errors="ignore") as f:
+    with open(info_path, "r", encoding="utf-8-sig", errors="ignore") as f:
         return [l.strip() for l in f.readlines() if l.strip()]
 
 
@@ -386,43 +387,44 @@ def command_extract(files: List[str], project_dir: str, delete_src: bool = False
         try:
             full_path = fname if os.path.isabs(fname) else os.path.join(input_dir, fname)
 
+            sources_to_delete = []
             _reject_git_path(full_path)
             if full_path.endswith(".br"):
                 print(f"> 开始分解 BR: {os.path.basename(full_path)}", flush=True)
-                run_cmd([resolve_tool("brotli"), "-df", full_path])
                 dat_path = full_path.rsplit(".", 1)[0]
-                if not os.path.isfile(dat_path):
-                    raise RuntimeError(f"Brotli 解压失败，未生成 {dat_path}")
-                if delete_src and os.path.isfile(full_path):
-                    os.remove(full_path)
+                with tempfile.TemporaryDirectory(prefix=".dna-br-", dir=os.path.dirname(full_path)) as work:
+                    temporary = os.path.join(work, "unpacked")
+                    run_cmd([resolve_tool("brotli"), "-d", "-o", temporary, full_path])
+                    os.replace(temporary, dat_path)
+                sources_to_delete.append(full_path)
                 full_path = dat_path
 
             if full_path.endswith(".dat"):
-                if os.path.isfile(full_path + ".1"):
-                    print(f"> 检测到分段 DAT，正在合并: {os.path.basename(full_path)}", flush=True)
-                    with open(full_path, "ab") as dst:
-                        for idx in range(1, 100):
-                            seg = f"{full_path}.{idx}"
-                            if not os.path.isfile(seg):
-                                break
-                            with open(seg, "rb") as src_seg:
-                                shutil.copyfileobj(src_seg, dst)
-                            os.remove(seg)
-
                 base_prefix = full_path.rsplit(".", 2)[0]
                 transfer_list = base_prefix + ".transfer.list"
                 if not os.path.isfile(transfer_list):
                     raise FileNotFoundError(f"{os.path.basename(transfer_list)} 丢失，无法完成 DAT 分解")
+                segments = []
+                for segment in glob.iglob(glob.escape(full_path) + ".*"):
+                    suffix = segment.rsplit(".", 1)[1]
+                    if re.fullmatch(r"[1-9][0-9]*", suffix):
+                        segments.append((int(suffix), segment))
+                segments.sort()
+                for expected, (number, _) in enumerate(segments, 1):
+                    if number != expected:
+                        raise ValueError(f"缺少 DAT 分段: {os.path.basename(full_path)}.{expected}")
+                segment_paths = [path for _, path in segments]
                 out_img = base_prefix + ".img"
                 print(f"> 开始分解 DAT: {os.path.basename(full_path)} -> {os.path.basename(out_img)}", flush=True)
-                sdat_mod.sdat2img(transfer_list, full_path, out_img)
-                if delete_src:
-                    for rem in (full_path, transfer_list, base_prefix + ".patch.dat"):
-                        if os.path.isfile(rem):
-                            os.remove(rem)
+                sdat_mod.sdat2img(transfer_list, full_path, out_img, segments=segment_paths)
+                sources_to_delete.extend([full_path, *segment_paths, transfer_list, base_prefix + ".patch.dat"])
                 full_path = out_img
 
             extract_img_file(full_path, project_dir, delete_src=delete_src)
+            if delete_src:
+                for source in sources_to_delete:
+                    if os.path.isfile(source):
+                        os.remove(source)
             succeeded.append(os.path.basename(fname))
         except Exception as exc:
             failed.append((os.path.basename(fname), str(exc)))

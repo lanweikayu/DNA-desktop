@@ -13,6 +13,18 @@ public class FileManagerService
 {
     public static FileManagerService Instance { get; } = new();
 
+    internal static bool CanWriteContents(string path)
+    {
+        try
+        {
+            // Probe with the effective credentials, including ACLs, without truncating the file.
+            using var file = File.Open(path, FileMode.Open, FileAccess.Write, FileShare.ReadWrite | FileShare.Delete);
+            return true;
+        }
+        catch (UnauthorizedAccessException) { return false; }
+        catch (IOException) { return false; }
+    }
+
     public string RootDir => Path.GetFullPath(AppPaths.ProjectsRootDir);
 
     public bool IsInsideRoot(string path)

@@ -13,19 +13,18 @@ def scanfs(file_path: str) -> Dict[str, List[str]]:
     fsconfig: Dict[str, List[str]] = {}
     if not os.path.isfile(file_path):
         return fsconfig
-    with open(file_path, "r", encoding="utf-8", errors="ignore") as fsfile:
+    with open(file_path, "r", encoding="utf-8-sig", errors="ignore") as fsfile:
         for line in fsfile.readlines():
             line = line.strip()
             if not line:
                 continue
-            parts = line.split(" ")
+            parts = line.split(maxsplit=4)
             if len(parts) < 4:
                 continue
             filepath = parts[0]
             uid, gid, mode = parts[1], parts[2], parts[3]
             if len(parts) > 4:
-                extra = " ".join(parts[4:])
-                fsconfig[filepath] = [uid, gid, mode, extra]
+                fsconfig[filepath] = [uid, gid, mode, parts[4]]
             else:
                 fsconfig[filepath] = [uid, gid, mode]
     return fsconfig
@@ -89,7 +88,7 @@ def scanfile(file_path: str) -> Dict[str, str]:
     context: Dict[str, str] = {}
     if not os.path.isfile(file_path):
         return context
-    with open(file_path, "r", encoding="utf-8", errors="ignore") as fh:
+    with open(file_path, "r", encoding="utf-8-sig", errors="ignore") as fh:
         for line in fh.readlines():
             line = line.strip()
             if not line or line.startswith("#"):

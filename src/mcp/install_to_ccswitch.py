@@ -7,7 +7,7 @@ import argparse
 import datetime
 import json
 import os
-import shutil
+from pathlib import Path
 import sqlite3
 import sys
 
@@ -37,9 +37,9 @@ def install_to_ccswitch(
     # Create WAL-safe online SQLite backup before writing
     backup_dir = os.path.join(os.path.dirname(db_path), "backups")
     os.makedirs(backup_dir, exist_ok=True)
-    ts = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
+    ts = datetime.datetime.now().strftime("%Y%m%d_%H%M%S_%f")
     backup_path = os.path.join(backup_dir, f"cc-switch.db.before-dna-mcp-{ts}.bak")
-    src_con = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True, timeout=15.0)
+    src_con = sqlite3.connect(Path(db_path).resolve().as_uri() + "?mode=ro", uri=True, timeout=15.0)
     dst_con = sqlite3.connect(backup_path)
     try:
         src_con.backup(dst_con)
@@ -104,7 +104,7 @@ def install_to_ccswitch(
             raise RuntimeError(f"SQLite integrity check failed: {integrity}")
 
         row = cur.execute(
-            "SELECT id, name, server_config, description FROM mcp_servers WHERE id=?",
+            "SELECT id, name, server_config FROM mcp_servers WHERE id=?",
             (server_id,),
         ).fetchone()
         print(f"[OK] Installed MCP '{row[0]}' ({row[1]}) into {db_path}")

@@ -39,7 +39,7 @@ public sealed class ArchiveDocument
     public string ArchivePath { get; init; } = string.Empty;
     public ArchiveFormatKind Format { get; init; }
     public string FormatLabel { get; init; } = string.Empty;
-    public bool IsWritable => Format == ArchiveFormatKind.Zip;
+    public bool IsWritable => Format == ArchiveFormatKind.Zip && FileManagerService.CanWriteContents(ArchivePath);
     public List<ArchiveEntryItem> AllEntries { get; init; } = new();
     public int FileCount { get; init; }
     public long TotalUncompressedBytes { get; init; }

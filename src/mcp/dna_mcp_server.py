@@ -16,7 +16,6 @@ from __future__ import annotations
 import fnmatch
 import json
 import os
-import re
 import shutil
 import stat
 import subprocess
@@ -186,7 +185,7 @@ def load_settings() -> Dict[str, Any]:
     merged = dict(DEFAULT_SETTINGS)
     if os.path.isfile(SETTINGS_FILE):
         try:
-            with open(SETTINGS_FILE, "r", encoding="utf-8") as f:
+            with open(SETTINGS_FILE, "r", encoding="utf-8-sig") as f:
                 data = json.load(f)
             if isinstance(data, dict):
                 merged.update(data)
@@ -407,12 +406,16 @@ def tool_create_project(args: Dict[str, Any]) -> Any:
     raw = str(args.get("name", "")).strip()
     if not raw:
         raise ValueError("Project name cannot be empty")
-    if not re.match(r"^[A-Za-z0-9._-]+$", raw):
-        raise ValueError("Project name may only contain letters, digits, '.', '_', '-'")
+    if "/" in raw or "\\" in raw or ".." in raw or "\0" in raw:
+        raise ValueError(f"Invalid project name: {raw}")
     proj_name = raw if raw.startswith("DNA_") else f"DNA_{raw}"
+    if proj_name == "DNA_":
+        raise ValueError("Project name cannot be empty")
     proj_path = resolve_dna_path(os.path.join(DNA_ROOT, proj_name))
-    if os.path.lexists(proj_path):
-        raise FileExistsError(f"Project already exists (duplicates not allowed): {proj_name}")
+    try:
+        os.mkdir(proj_path)
+    except FileExistsError:
+        raise FileExistsError(f"Project already exists (duplicates not allowed): {proj_name}") from None
     os.makedirs(os.path.join(proj_path, "input"), exist_ok=True)
     os.makedirs(os.path.join(proj_path, "decomp", "config"), exist_ok=True)
     os.makedirs(os.path.join(proj_path, "out"), exist_ok=True)
@@ -1165,7 +1168,7 @@ def _discover_plugins() -> List[Dict[str, Any]]:
             if os.path.lexists(pjson):
                 if os.path.islink(pjson) or not os.path.isfile(pjson):
                     continue
-                with open(pjson, encoding="utf-8") as f:
+                with open(pjson, encoding="utf-8-sig") as f:
                     meta = json.load(f)
                 if (not isinstance(meta, dict) or "inline_command" in meta
                         or meta.get("interpreter", "python3") != "python3"):
