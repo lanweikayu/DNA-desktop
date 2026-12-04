@@ -95,7 +95,7 @@ def main():
     try:
         # 1. Handshake, optional methods, and protocol error resilience
         init = c.request("initialize", {"protocolVersion": "2025-03-26", "capabilities": {}, "clientInfo": {"name": "test", "version": "1.0"}})
-        assert init["result"]["serverInfo"]["name"] == "DNA-desktop-linux"
+        assert init["result"]["serverInfo"]["name"] == "DNA"
         assert init["result"]["protocolVersion"] == "2025-03-26"
         c.notify("notifications/initialized")
         assert c.request("ping")["result"] == {}

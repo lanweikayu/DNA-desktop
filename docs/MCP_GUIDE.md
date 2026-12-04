@@ -15,7 +15,7 @@
 ```json
 {
   "mcpServers": {
-    "dna-desktop-linux": {
+    "DNA": {
       "type": "stdio",
       "command": "/usr/local/bin/dna-mcp",
       "args": []
@@ -28,7 +28,7 @@
 ```bash
 python3 /usr/local/DNA/mcp/install_to_ccswitch.py --apps codex,agy,opencode,dsh
 ```
-脚本会自动先备份 `~/.cc-switch/cc-switch.db` 至 `~/.cc-switch/backups/`，注册 `dna-desktop-linux` （已使用旧注册名 `dna-linux-desktop` 的客户端保留原键名）并校验数据库完整性；打开/刷新 CC Switch 的 MCP 管理页面即可自由切换各客户端开关。
+脚本会自动先备份 `~/.cc-switch/cc-switch.db` 至 `~/.cc-switch/backups/`，注册 `DNA`（单一旧注册项会改名为 `DNA`；存在多个同名候选时停止，不覆盖现有配置）并校验数据库完整性；打开/刷新 CC Switch 的 MCP 管理页面即可自由切换各客户端开关。
 
 ---
 

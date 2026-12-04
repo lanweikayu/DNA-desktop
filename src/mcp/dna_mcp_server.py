@@ -26,7 +26,7 @@ import zipfile
 from datetime import datetime
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
-SERVER_NAME = "DNA-desktop-linux"
+SERVER_NAME = "DNA"
 SERVER_VERSION = "1.0.0"
 SUPPORTED_PROTOCOLS = ("2025-03-26", "2024-11-05", "2024-10-07")
 

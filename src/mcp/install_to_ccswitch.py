@@ -13,9 +13,9 @@ import sys
 
 DEFAULT_DB = os.path.expanduser("~/.cc-switch/cc-switch.db")
 DEFAULT_COMMAND = "/usr/local/bin/dna-mcp"
-DEFAULT_ID = "dna-desktop-linux"
-LEGACY_ID = "dna-linux-desktop"
-DEFAULT_NAME = "DNA-desktop-linux"
+DEFAULT_ID = "DNA"
+LEGACY_IDS = ("dna-linux-desktop", "dna-desktop-linux")
+DEFAULT_NAME = "DNA"
 DEFAULT_DESC = (
     "Android ROM unpack, repack, Super/Payload/BR/DAT/ZSTD conversion, "
     "sandboxed ~/DNA file & archive tools, and plugin runner for DNA-desktop-linux"
@@ -62,12 +62,15 @@ def install_to_ccswitch(
         if not cols:
             raise RuntimeError("Table 'mcp_servers' not found in CC Switch database")
 
-        # Client tool namespaces use the registration key. Keep old registrations usable.
+        # Rename a single legacy entry without merging distinct registrations.
         if server_id == DEFAULT_ID:
-            ids = {r[0] for r in cur.execute("SELECT id FROM mcp_servers WHERE id IN (?, ?)",
-                                             (DEFAULT_ID, LEGACY_ID))}
-            if LEGACY_ID in ids and DEFAULT_ID not in ids:
-                server_id = LEGACY_ID
+            cur.execute("BEGIN IMMEDIATE")
+            ids = [r[0] for r in cur.execute("SELECT id FROM mcp_servers WHERE id IN (?, ?, ?)",
+                                              (DEFAULT_ID, *LEGACY_IDS))]
+            if len(ids) > 1:
+                raise RuntimeError(f"Conflicting MCP registrations: {ids}; resolve before installing")
+            if ids and ids[0] != DEFAULT_ID:
+                cur.execute("UPDATE mcp_servers SET id=? WHERE id=?", (DEFAULT_ID, ids[0]))
 
         enabled_cols = [c for c in cols if c.startswith("enabled_")]
         values = {
