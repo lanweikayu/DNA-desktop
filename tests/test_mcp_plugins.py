@@ -68,7 +68,7 @@ class PluginTests(unittest.TestCase):
         for old in [False, True]:
             db = self.plugins.parent / f'{old}.db'
             with closing(sqlite3.connect(db)) as con:
-                con.execute('CREATE TABLE mcp_servers (id TEXT PRIMARY KEY, name TEXT, server_config TEXT, description TEXT)')
+                con.execute('CREATE TABLE mcp_servers (id TEXT PRIMARY KEY, name TEXT, server_config TEXT)')
                 if old:
                     con.execute('INSERT INTO mcp_servers(id) VALUES (?)', (installer.LEGACY_IDS[0],))
                 con.commit()

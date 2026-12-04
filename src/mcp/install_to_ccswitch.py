@@ -106,7 +106,7 @@ def install_to_ccswitch(
             raise RuntimeError(f"SQLite integrity check failed: {integrity}")
 
         row = cur.execute(
-            "SELECT id, name, server_config, description FROM mcp_servers WHERE id=?",
+            "SELECT id, name, server_config FROM mcp_servers WHERE id=?",
             (server_id,),
         ).fetchone()
         print(f"[OK] Installed MCP '{row[0]}' ({row[1]}) into {db_path}")
