@@ -1,6 +1,6 @@
 # DNA-desktop-linux
 
-`DNA-desktop` 的 `linux` 分支面向 Debian/Ubuntu x86_64。Windows 版本尚未发布。
+`DNA-desktop` 的 `linux` 分支面向 Debian/Ubuntu x86_64。
 
 面向 Android ROM 开发者的 Linux 桌面图形化镜像解包、打包与编辑工作台。  
 采用 **Linux `x86_64` 原生工具链**与 **Avalonia UI (.NET 10)** 构建，提供标准 Debian/Ubuntu 安装包 `DNA-desktop-linux-install.deb`，安装后在终端任意位置输入 `DNA` 即可启动。
