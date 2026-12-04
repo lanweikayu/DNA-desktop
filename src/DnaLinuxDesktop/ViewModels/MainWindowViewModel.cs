@@ -18,7 +18,7 @@ public partial class MainWindowViewModel : ObservableObject
 
     public HomeViewModel HomeVm { get; }
     public SettingsViewModel SettingsVm { get; }
-    public WorkspaceViewModel WorkspaceVm { get; }
+    public WorkspaceViewModel WorkspaceVm { get; private set; }
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(IsHomePage))]
@@ -40,8 +40,7 @@ public partial class MainWindowViewModel : ObservableObject
 
     public MainWindowViewModel()
     {
-        AppPaths.EnsureDirectories();
-        SettingsService.Instance.Load();
+        // App loads settings before constructing the window.
         Terminal.FontSize = SettingsService.Instance.Current.TerminalFontSize;
 
         HomeVm = new HomeViewModel(
@@ -51,15 +50,23 @@ public partial class MainWindowViewModel : ObservableObject
         SettingsVm = new SettingsViewModel(
             onBack: () => CurrentPage = ActivePage.Home);
 
-        WorkspaceVm = new WorkspaceViewModel(
-            onBackToHome: () =>
-            {
-                CurrentPage = ActivePage.Home;
-                HomeVm.ResetToMainMenu();
-            });
+        WorkspaceVm = CreateWorkspace();
+        SettingsVm.ProjectsRootChanged += () =>
+        {
+            // Drop any editors, file clipboard, and selections tied to the previous tree.
+            WorkspaceVm = CreateWorkspace();
+            OnPropertyChanged(nameof(WorkspaceVm));
+            HomeVm.ProjectsRootChanged();
+        };
 
         Terminal.Info("DNA-desktop-linux 就绪");
     }
+
+    private WorkspaceViewModel CreateWorkspace() => new(() =>
+    {
+        CurrentPage = ActivePage.Home;
+        HomeVm.ResetToMainMenu();
+    });
 
     private void EnterProject(string projectName, string projectPath)
     {

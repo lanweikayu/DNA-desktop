@@ -9,7 +9,7 @@ Features:
 - Strict type coercion (no Python bool("false") == True footguns)
 - Strict ~/DNA path sandbox + symlink escape protection + ZIP/TAR-Slip protection
 - Atomic text writes with optional .bak backup matching ~/.DNA/settings.json
-- 26 ROM & project tools + 3 live resources
+- 27 ROM & project tools + 3 live resources
 """
 from __future__ import annotations
 
@@ -131,6 +131,25 @@ def _raise_val(msg: str) -> Any:
 # =============================================================================
 # Environment, Settings & Sandbox Helpers
 # =============================================================================
+
+def _refresh_project_root() -> None:
+    """Pin the GUI-selected workspace for one synchronous MCP request."""
+    global DNA_ROOT
+    base = HOME_DIR
+    try:
+        with open(SETTINGS_FILE, encoding="utf-8-sig") as f:
+            selected = json.load(f).get("ProjectBaseDirectory")
+        if selected:
+            if not isinstance(selected, str) or not os.path.isabs(selected):
+                raise ValueError("Invalid configured project base directory")
+            base = selected
+    except FileNotFoundError:
+        pass
+    root = os.path.abspath(os.path.join(base, "DNA"))
+    if os.path.islink(root) or os.path.commonpath([os.path.realpath(root), CONFIG_DIR]) == CONFIG_DIR:
+        raise ValueError("Unsafe configured project directory")
+    DNA_ROOT = root
+
 
 def _ensure_dirs() -> None:
     os.makedirs(DNA_ROOT, exist_ok=True)
@@ -349,7 +368,7 @@ def _unique_keep_both_path(dst: str) -> str:
 
 
 # =============================================================================
-# Tool Implementations (26 Tools)
+# Tool Implementations (27 Tools)
 # =============================================================================
 
 def tool_list_projects(_args: Dict[str, Any]) -> Any:
@@ -368,7 +387,7 @@ def tool_list_projects(_args: Dict[str, Any]) -> Any:
                 return 0
             entries = os.listdir(d)
             if skip_config:
-                entries = [e for e in entries if e != "config"]
+                entries = [e for e in entries if e not in ("config", ".git")]
             return len(entries)
 
         st = os.stat(full)
@@ -1238,14 +1257,91 @@ def tool_run_plugin(args: Dict[str, Any]) -> Any:
 
 
 # =============================================================================
-# Tool Registry & JSON Schemas (26 Tools)
+# Tool Registry & JSON Schemas (27 Tools)
 # =============================================================================
 
+# Required and optional fields for the local-only engine API. No free-form Git argv.
+_VERSION_ACTIONS = {
+    "delete_history": (("confirm",), ()), "status": ((), ()), "init": ((), ("message",)),
+    "commit": (("message",), ("reason",)), "log": ((), ("limit",)),
+    "branches": ((), ()), "branch": (("name",), ()), "switch": (("branch",), ()),
+    "preview": (("revision",), ()), "return": ((), ()),
+    "rollback": (("revision",), ("message",)), "diff": ((), ("base", "target", "path")),
+    "merge": (("branch",), ("message",)), "merge_abort": ((), ()),
+    "merge_continue": ((), ("message",)), "resolve": (("path", "choice"), ()),
+    "tags": ((), ()), "tag": (("name",), ("revision",)),
+}
+_VERSION_FIELDS = {
+    "confirm": {"type": "boolean", "const": True, "description": "Explicit user confirmation to permanently remove local history only."},
+    "message": {"type": "string", "description": "Commit or merge message."},
+    "reason": {"type": "string", "description": "Optional reason for the commit."},
+    "limit": {"type": "integer", "minimum": 1, "description": "Maximum history entries."},
+    "name": {"type": "string", "description": "New local branch or tag name."},
+    "branch": {"type": "string", "description": "Existing local branch."},
+    "revision": {"type": "string", "description": "Local revision to select."},
+    "base": {"type": "string", "description": "Optional base revision for diff."},
+    "target": {"type": "string", "description": "Optional target revision for diff."},
+    "path": {"type": "string", "description": "File path relative to decomp/."},
+    "choice": {"type": "string", "enum": ["ours", "theirs", "working"]},
+}
+
+
+def tool_decomp_versions(args: Dict[str, Any]) -> Any:
+    action = args.get("action")
+    if not isinstance(action, str) or action not in _VERSION_ACTIONS:
+        raise ValueError("Unsupported local version action")
+    required, optional = _VERSION_ACTIONS[action]
+    options = {k: v for k, v in args.items() if k not in ("action", "project")}
+    if set(required) - options.keys() or options.keys() - set(required + optional):
+        raise ValueError(f"Invalid fields for {action}: required={required}, optional={optional}")
+    for key, value in options.items():
+        if key == "confirm":
+            if value is not True:
+                raise ValueError("Deleting history requires confirm=true")
+        elif key == "limit":
+            if type(value) is not int or value < 1:
+                raise ValueError("limit must be a positive integer")
+        elif not isinstance(value, str) or not value.strip() or "\x00" in value:
+            raise ValueError(f"{key} must be a nonempty string")
+        if key == "choice" and value not in _VERSION_FIELDS[key]["enum"]:
+            raise ValueError("Unknown conflict resolution choice")
+        if key == "path" and (os.path.isabs(value) or any(c in ("..", ".git") for c in value.split("/"))):
+            raise ValueError("Expected an ordinary project-relative file path")
+    project = args.get("project")
+    if not isinstance(project, str):
+        raise ValueError("project must be a string")
+    _, directory = resolve_project(project)
+    tree = resolve_dna_path(os.path.join(directory, "decomp"))
+    if os.path.islink(directory) or os.path.islink(tree) or not os.path.isdir(tree):
+        raise ValueError("Expected a local decomp directory in the selected project")
+    # Use the engine shipped with *this* MCP installation, never a script from the project.
+    engine = os.path.abspath(os.path.join(SCRIPT_DIR, "..", "engine", "decomp_versions.py"))
+    proc = subprocess.run([sys.executable, engine, tree, action], input=json.dumps(options),
+                          capture_output=True, text=True, encoding="utf-8", timeout=1800)
+    try:
+        result = json.loads(proc.stdout)
+    except ValueError:
+        raise RuntimeError(_truncate(proc.stderr) or "Version engine returned no JSON") from None
+    if not isinstance(result, dict) or proc.returncode != 0 or result.get("ok") is not True:
+        raise RuntimeError(result.get("error", "Version action failed") if isinstance(result, dict) else "Invalid engine result")
+    return result
+
+
 TOOL_SPECS: List[Tuple[Dict[str, Any], Callable[[Dict[str, Any]], Any]]] = [
+    ({"name": "dna_decomp_versions",
+      "description": "Local-only decomp history. Explicit init opts in; status never initializes. "
+                     "Switch, preview, rollback, merge and resolve affect the worktree. No remote commands.",
+      "inputSchema": {"type": "object", "properties": {
+          "project": {"type": "string"}, "action": {"type": "string", "enum": list(_VERSION_ACTIONS)},
+          **_VERSION_FIELDS}, "required": ["project", "action"], "additionalProperties": False,
+          "oneOf": [{"properties": {"action": {"const": action}, "project": {},
+                                    **{field: {} for field in required + optional}},
+                     "required": list(required), "additionalProperties": False}
+                    for action, (required, optional) in _VERSION_ACTIONS.items()]}}, tool_decomp_versions),
     (
         {
             "name": "dna_list_projects",
-            "description": "List all DNA-desktop-linux projects under ~/DNA (DNA_* folders) with input/decomp/out item counts.",
+            "description": "List all DNA-desktop-linux projects under the configured projects root (DNA_* folders) with input/decomp/out item counts.",
             "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False},
         },
         tool_list_projects,
@@ -1253,7 +1349,7 @@ TOOL_SPECS: List[Tuple[Dict[str, Any], Callable[[Dict[str, Any]], Any]]] = [
     (
         {
             "name": "dna_create_project",
-            "description": "Create a new DNA-desktop-linux project under ~/DNA/DNA_<name> with input/, decomp/config/, and out/ subdirectories.",
+            "description": "Create a new DNA-desktop-linux project under the configured projects root/DNA_<name> with input/, decomp/config/, and out/ subdirectories.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -1268,7 +1364,7 @@ TOOL_SPECS: List[Tuple[Dict[str, Any], Callable[[Dict[str, Any]], Any]]] = [
     (
         {
             "name": "dna_delete_project",
-            "description": "Delete a DNA_* project directory inside ~/DNA. Requires confirm=true.",
+            "description": "Delete a DNA_* project directory inside the configured projects root. Requires confirm=true.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -1562,11 +1658,11 @@ TOOL_SPECS: List[Tuple[Dict[str, Any], Callable[[Dict[str, Any]], Any]]] = [
     (
         {
             "name": "dna_file_list",
-            "description": "List or recursively search files/folders strictly inside the ~/DNA sandbox (supports wildcards like '*.prop').",
+            "description": "List or recursively search files/folders strictly inside the the configured projects root sandbox (supports wildcards like '*.prop').",
             "inputSchema": {
                 "type": "object",
                 "properties": {
-                    "path": {"type": "string", "description": "Path relative to ~/DNA or absolute path inside ~/DNA (default: ~/DNA)."},
+                    "path": {"type": "string", "description": "Path relative to the configured projects root or absolute path inside the configured projects root (default: the configured projects root)."},
                     "query": {"type": "string", "description": "Optional filename substring or wildcard (e.g. '*.prop')."},
                     "recursive": {"type": "boolean", "description": "Search subdirectories recursively."},
                     "limit": {"type": "integer", "minimum": 1, "maximum": 500},
@@ -1579,11 +1675,11 @@ TOOL_SPECS: List[Tuple[Dict[str, Any], Callable[[Dict[str, Any]], Any]]] = [
     (
         {
             "name": "dna_file_read_text",
-            "description": "Read a text file (.prop, .conf, .xml, .json, .rc, etc.) inside ~/DNA, with binary guard and optional 1-based line range.",
+            "description": "Read a text file (.prop, .conf, .xml, .json, .rc, etc.) inside the configured projects root, with binary guard and optional 1-based line range.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
-                    "path": {"type": "string", "description": "Path relative to ~/DNA or absolute path inside ~/DNA."},
+                    "path": {"type": "string", "description": "Path relative to the configured projects root or absolute path inside the configured projects root."},
                     "start_line": {"type": "integer", "minimum": 1, "description": "Optional 1-based start line."},
                     "end_line": {"type": "integer", "minimum": 1, "description": "Optional 1-based inclusive end line."},
                     "max_bytes": {"type": "integer", "minimum": 1024, "maximum": 2097152},
@@ -1597,11 +1693,11 @@ TOOL_SPECS: List[Tuple[Dict[str, Any], Callable[[Dict[str, Any]], Any]]] = [
     (
         {
             "name": "dna_file_write_text",
-            "description": "Atomically write/overwrite a full text file inside ~/DNA; refuses symlinks and respects CreateTextBackup (.bak).",
+            "description": "Atomically write/overwrite a full text file inside the configured projects root; refuses symlinks and respects CreateTextBackup (.bak).",
             "inputSchema": {
                 "type": "object",
                 "properties": {
-                    "path": {"type": "string", "description": "Path relative to ~/DNA or absolute path inside ~/DNA."},
+                    "path": {"type": "string", "description": "Path relative to the configured projects root or absolute path inside the configured projects root."},
                     "content": {"type": "string", "description": "Full UTF-8 text content to write."},
                     "create_backup": {"type": "boolean", "description": "Override settings.json CreateTextBackup (.bak) behavior."},
                 },
@@ -1614,11 +1710,11 @@ TOOL_SPECS: List[Tuple[Dict[str, Any], Callable[[Dict[str, Any]], Any]]] = [
     (
         {
             "name": "dna_file_edit_text",
-            "description": "Perform targeted exact find-and-replace inside a text file in ~/DNA atomically (safer than full overwrite for large .prop/.xml/.rc files; creates .bak when enabled).",
+            "description": "Perform targeted exact find-and-replace inside a text file in the configured projects root atomically (safer than full overwrite for large .prop/.xml/.rc files; creates .bak when enabled).",
             "inputSchema": {
                 "type": "object",
                 "properties": {
-                    "path": {"type": "string", "description": "File path inside ~/DNA."},
+                    "path": {"type": "string", "description": "File path inside the configured projects root."},
                     "target": {"type": "string", "description": "Exact existing substring to replace."},
                     "replacement": {"type": "string", "description": "Replacement text (empty string to delete)."},
                     "replace_all": {"type": "boolean", "description": "Replace all occurrences instead of first only. Default: false."},
@@ -1633,13 +1729,13 @@ TOOL_SPECS: List[Tuple[Dict[str, Any], Callable[[Dict[str, Any]], Any]]] = [
     (
         {
             "name": "dna_file_manage",
-            "description": "Sandboxed file operations inside ~/DNA: mkdir, rename, copy, move, symlink, or delete (delete requires confirm=true).",
+            "description": "Sandboxed file operations inside the configured projects root: mkdir, rename, copy, move, symlink, or delete (delete requires confirm=true).",
             "inputSchema": {
                 "type": "object",
                 "properties": {
                     "action": {"type": "string", "enum": ["mkdir", "rename", "copy", "move", "symlink", "delete"]},
-                    "path": {"type": "string", "description": "Source path (or target path for mkdir/delete/symlink) inside ~/DNA."},
-                    "destination": {"type": "string", "description": "Destination path or new name inside ~/DNA (for rename/copy/move)."},
+                    "path": {"type": "string", "description": "Source path (or target path for mkdir/delete/symlink) inside the configured projects root."},
+                    "destination": {"type": "string", "description": "Destination path or new name inside the configured projects root (for rename/copy/move)."},
                     "target": {"type": "string", "description": "Symlink target string (for action='symlink')."},
                     "on_conflict": {"type": "string", "enum": ["error", "overwrite", "keep_both", "skip"], "description": "Conflict policy for rename/copy/move. Default: error."},
                     "confirm": {"type": "boolean", "description": "Required true for action='delete'."},
@@ -1653,15 +1749,15 @@ TOOL_SPECS: List[Tuple[Dict[str, Any], Callable[[Dict[str, Any]], Any]]] = [
     (
         {
             "name": "dna_archive_inspect",
-            "description": "Inspect, read text entries from, or safely extract any ZIP/APK/JAR/APEX/TAR archive inside ~/DNA regardless of file suffix (with ZIP/TAR-Slip & symlink protection).",
+            "description": "Inspect, read text entries from, or safely extract any ZIP/APK/JAR/APEX/TAR archive inside the configured projects root regardless of file suffix (with ZIP/TAR-Slip & symlink protection).",
             "inputSchema": {
                 "type": "object",
                 "properties": {
-                    "path": {"type": "string", "description": "Archive path inside ~/DNA."},
+                    "path": {"type": "string", "description": "Archive path inside the configured projects root."},
                     "action": {"type": "string", "enum": ["list", "read", "extract"], "description": "Default: list."},
                     "query": {"type": "string", "description": "Optional filter substring when action='list'."},
                     "entry": {"type": "string", "description": "Archive member path when action='read' or single-entry 'extract'."},
-                    "extract_to": {"type": "string", "description": "Destination directory inside ~/DNA when action='extract'."},
+                    "extract_to": {"type": "string", "description": "Destination directory inside the configured projects root when action='extract'."},
                 },
                 "required": ["path"],
                 "additionalProperties": False,
@@ -1715,7 +1811,7 @@ RESOURCES = [
     {
         "uri": "dna://projects",
         "name": "DNA Projects List",
-        "description": "All DNA_* project folders currently under ~/DNA.",
+        "description": "All DNA_* project folders currently under the configured projects root.",
         "mimeType": "application/json",
     },
     {
@@ -1821,8 +1917,8 @@ def handle_request(req: Any) -> None:
             "serverInfo": {"name": SERVER_NAME, "version": SERVER_VERSION},
             "instructions": (
                 "DNA-desktop-linux MCP server for Android ROM image unpacking, repacking, "
-                "Super/Payload/BR/DAT/ZSTD conversion, sandboxed ~/DNA file & prop editing, "
-                "archive inspection, and plugin execution. All project operations live under ~/DNA/DNA_* "
+                "Super/Payload/BR/DAT/ZSTD conversion, sandboxed the configured projects root file & prop editing, "
+                "archive inspection, and plugin execution. All project operations live under the configured workspace (DNA_* projects) "
                 "(input/, decomp/, out/)."
             ),
         })
@@ -1860,6 +1956,7 @@ def handle_request(req: Any) -> None:
             _send_error(req_id, -32602, f"Unknown tool: {name}")
             return
         try:
+            _refresh_project_root()
             res = TOOL_HANDLERS[name](arguments)
             text = json.dumps(res, ensure_ascii=False, indent=2) if not isinstance(res, str) else res
             _send_result(req_id, {
@@ -1880,6 +1977,7 @@ def handle_request(req: Any) -> None:
     if method == "resources/read":
         uri = params.get("uri")
         try:
+            _refresh_project_root()
             if uri == "dna://settings":
                 data = tool_get_settings({})
             elif uri == "dna://projects":

@@ -32,7 +32,7 @@ python3 /usr/local/DNA/mcp/install_to_ccswitch.py --apps codex,agy,opencode,dsh
 
 ---
 
-## 2. 提供的 MCP 工具一览（26 个）
+## 2. 提供的 MCP 工具一览（27 个）
 
 ### 工程与设置
 | 工具名 | 功能说明 |
@@ -86,3 +86,25 @@ python3 /usr/local/DNA/mcp/install_to_ccswitch.py --apps codex,agy,opencode,dsh
 ### 插件执行约定
 
 `dna_run_plugin` 直接以 Python 3 运行入口文件：`plugin.json` 的 `entry` 默认为 `run.py`，可指定插件目录内不经过符号链接的相对 `.py` 路径。`interpreter` 可省略，若提供只能是 `python3`。无清单的 `main.py` 兼容旧版纯 Python 插件。旧版 `index.xml`、Shell 脚本和 `inline_command` 不会执行；请将逻辑迁移为 Python。仅可覆盖清单已声明的参数；参数通过环境变量传入，不会被当作命令解析。插件以当前账户权限运行，仅安装可信插件。
+
+工程沙箱以 GUI 设置中的工程目录为准（默认 `~/DNA`）；下文和示例中的 `~/DNA` 表示默认位置。选择新父目录后，后续 MCP 请求使用其 `DNA/` 子目录。配置文件仍固定保存在 `~/.DNA/`。
+
+### `dna_decomp_versions`：本地解包目录版本管理
+
+每次调用都传 `project`、`action`；其余字段按下表传入，不接受任意 Git 参数。先调用 `status`；仅当用户明确要为该工程启用版本管理时调用 `init`。未启用的工程不会因查询而创建仓库。版本管理范围为该工程的 `decomp/`，不包括 `input/` 或 `out/`。无推送、拉取或远程仓库操作。
+
+| `action` | 参数（`?` 为可选） | 用途 |
+|---|---|---|
+| `status` / `init` | 无 / `message?` | 查看状态 / 建立本地基线 |
+| `delete_history` | `confirm: true` | 仅在用户明确确认后永久删除该工程的本地版本历史，保留当前文件，不恢复任何版本 |
+| `commit` / `log` | `message, reason?` / `limit?` | 保存修改 / 查看历史 |
+| `branches` / `branch` / `switch` | 无 / `name` / `branch` | 列出、创建、切换本地分支 |
+| `diff` | `base?, target?, path?` | 比较版本，可限定相对文件路径 |
+| `preview` / `return` | `revision` / 无 | 临时检出历史版本 / 返回分支 |
+| `rollback` | `revision, message?` | 恢复快照；保留回滚历史 |
+| `tags` / `tag` | 无 / `name, revision?` | 查看标签 / 标记本地版本 |
+| `merge` | `branch, message?` | 把指定分支合入当前分支 |
+| `resolve` | `path, choice` | 对一个冲突文件采用当前分支 `ours`、对方分支 `theirs` 或已手动编辑的 `working` 内容 |
+| `merge_continue` / `merge_abort` | `message?` / 无 | 解决冲突后结束合并 / 放弃本次合并 |
+
+示例：`{"project":"demo","action":"commit","message":"调整系统配置","reason":"记录修改前后的差异"}`。切换、预览、合并和回滚会改变磁盘上的解包文件。遇到错误，先检查 `status`，不要自动丢弃未提交更改。

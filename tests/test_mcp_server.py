@@ -3,7 +3,7 @@
 Comprehensive end-to-end & adversarial test suite for installed /usr/local/bin/dna-mcp.
 Tests:
   - MCP protocol compliance (newline-delimited + Content-Length framing, error resilience)
-  - All 26 tools + 3 resources + JSON schema validation
+  - All 27 tools + 3 resources + JSON schema validation
   - Strict boolean coercion (bool("false") footgun prevention)
   - Sandbox & symlink escape blocking, binary read guard, ZIP-Slip / TAR-Slip blocking
   - Full ROM pipeline via MCP: EXT4/EROFS repack -> Super -> lpunpack -> img-simg -> img-dat-br -> zst-img -> extract -> plugin
@@ -127,9 +127,9 @@ def main():
             assert rc_cl == 0 and err_cl.strip() == ""
         print("  [OK] [2/8] Content-Length multi-header framing verified")
 
-        # 3. Validate all 26 tool JSON schemas & 3 resources
+        # 3. Validate all 27 tool JSON schemas & 3 resources
         tools = c.request("tools/list")["result"]["tools"]
-        assert len(tools) == 26, f"Expected 26 tools, got {len(tools)}"
+        assert len(tools) == 27, f"Expected 27 tools, got {len(tools)}"
         for t in tools:
             s = t["inputSchema"]
             assert s["type"] == "object" and "properties" in s, f"Invalid schema for {t['name']}"

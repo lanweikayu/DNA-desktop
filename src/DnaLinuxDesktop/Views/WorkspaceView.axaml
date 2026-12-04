@@ -53,6 +53,13 @@
               </StackPanel>
             </Button>
 
+            <Button Classes="menu-btn" Click="OnVersionsClick" IsEnabled="{Binding !Terminal.IsBusy}">
+              <StackPanel Orientation="Horizontal" Spacing="8">
+                <PathIcon Data="{StaticResource IconVersionGraph}" Width="14" Height="14" VerticalAlignment="Center" />
+                <TextBlock Text="{Binding L[MenuVersions]}" FontWeight="SemiBold" VerticalAlignment="Center" />
+              </StackPanel>
+            </Button>
+
             <!-- 分解菜单 -->
             <TextBlock Text="{Binding L[MenuExtractGroup]}"
                        FontSize="11" FontWeight="Bold"

@@ -10,7 +10,7 @@ AppBuilder.Configure<CutTestApp>()
     .UsePlatformDetect()
     .SetupWithoutStarting();
 
-using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(60));
 int errors = 0;
 bool completed = false;
 Dispatcher.UIThread.Post(async () =>
@@ -22,6 +22,8 @@ Dispatcher.UIThread.Post(async () =>
     }
     try { HistoryTests.Run(); }
     catch (Exception ex) { Console.Error.WriteLine($"FAIL history: {ex}"); errors++; }
+    try { await VersionWindowTests.Run(); }
+    catch (Exception ex) { Console.Error.WriteLine($"FAIL version window: {ex}"); errors++; }
     completed = true;
     stop.Cancel();
 });

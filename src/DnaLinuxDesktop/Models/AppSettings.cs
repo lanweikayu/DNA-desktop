@@ -2,6 +2,8 @@ namespace DnaLinuxDesktop.Models;
 
 public class AppSettings
 {
+    // Parent of DNA/, not the project root itself. Missing means the user home.
+    public string? ProjectBaseDirectory { get; set; }
     public string Theme { get; set; } = "Dark"; // Dark, Light, System
     public string Language { get; set; } = "zh-CN"; // zh-CN, en-US
     public double TerminalFontSize { get; set; } = 12;

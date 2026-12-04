@@ -162,6 +162,36 @@ def _is_simg_convertible_display(display_type: str) -> bool:
     return inner in ("ext", "erofs", "f2fs", "super")
 
 
+def _reject_git_path(path: str) -> None:
+    # Both spellings matter: a .git worktree pointer may itself be a symlink.
+    for candidate in (os.path.abspath(path), os.path.realpath(path)):
+        if any(part.casefold() == ".git" for part in Path(candidate).parts):
+            raise ValueError(f"受保护的 Git 元数据路径: {path}")
+
+
+def _check_partition_label(label: str) -> None:
+    if (label.casefold() in ("", ".", "..", ".git", "config")
+            or os.path.basename(label) != label):
+        raise ValueError(f"不可使用保留名称作为分区: {label!r}")
+
+
+def _check_partition_tree(path: str) -> None:
+    """Fail before overwriting output or deleting a nested repository. Never stage a copy."""
+    _reject_git_path(path)
+    if os.path.islink(path):
+        raise ValueError(f"分区根目录不能是符号链接: {path}")
+    if not os.path.isdir(path):
+        return
+
+    def fail(err):
+        raise err
+
+    for root, dirs, files in os.walk(path, onerror=fail, followlinks=False):
+        for name in dirs + files:
+            if name.casefold() == ".git":
+                raise ValueError(f"分区含有受保护的 Git 元数据: {os.path.join(root, name)}")
+
+
 def get_project_dirs(project_dir: str) -> Tuple[str, str, str, str]:
     """Return (input_dir, decomp_dir, out_dir, config_dir) and ensure they exist."""
     project_dir = os.path.abspath(project_dir)
@@ -170,6 +200,7 @@ def get_project_dirs(project_dir: str) -> Tuple[str, str, str, str]:
     out_dir = os.path.join(project_dir, "out")
     config_dir = os.path.join(decomp_dir, "config")
     for d in (input_dir, decomp_dir, out_dir, config_dir):
+        _reject_git_path(d)
         os.makedirs(d, exist_ok=True)
     return input_dir, decomp_dir, out_dir, config_dir
 
@@ -210,7 +241,9 @@ def _safe_rmtree(path: str) -> None:
 
 def _clean_previous_decomp(decomp_dir: str, cfg_dir: str, label: str) -> None:
     """Wipe previous unpacked directory and stale permission configs for a full clean re-unpack."""
+    _check_partition_label(label)
     target_dir = os.path.join(decomp_dir, label)
+    _check_partition_tree(target_dir)
     if os.path.lexists(target_dir):
         print(f"> 清理旧分解目录: {target_dir}", flush=True)
         _safe_rmtree(target_dir)
@@ -218,7 +251,8 @@ def _clean_previous_decomp(decomp_dir: str, cfg_dir: str, label: str) -> None:
         cfg_file = os.path.join(cfg_dir, f"{label}{suffix}")
         if os.path.lexists(cfg_file):
             try:
-                os.chmod(cfg_file, 0o644)
+                if not os.path.islink(cfg_file):
+                    os.chmod(cfg_file, 0o644)
             except OSError:
                 pass
             os.unlink(cfg_file)
@@ -254,6 +288,10 @@ def extract_img_file(img_path: str, project_dir: str, delete_src: bool = False) 
         raise FileNotFoundError(f"镜像文件不存在: {img_path}")
 
     label = os.path.splitext(os.path.basename(img_path))[0]
+    _reject_git_path(img_path)
+    _check_partition_label(label)
+    if os.path.basename(os.path.realpath(img_path)) != os.path.basename(img_path):
+        raise ValueError(f"镜像符号链接与实际文件名不一致: {img_path}")
     img_type = gettype_mod.gettype(img_path)
     target_dir = os.path.join(decomp_dir, label)
     info_file = os.path.join(cfg_dir, f"{label}_info")
@@ -348,6 +386,7 @@ def command_extract(files: List[str], project_dir: str, delete_src: bool = False
         try:
             full_path = fname if os.path.isabs(fname) else os.path.join(input_dir, fname)
 
+            _reject_git_path(full_path)
             if full_path.endswith(".br"):
                 print(f"> 开始分解 BR: {os.path.basename(full_path)}", flush=True)
                 run_cmd([resolve_tool("brotli"), "-df", full_path])
@@ -451,7 +490,12 @@ def repack_directory(
     if not os.path.isdir(source_dir):
         raise FileNotFoundError(f"待打包目录不存在: {source_dir}")
 
-    label = os.path.basename(source_dir.rstrip("/"))
+    source_dir = os.path.abspath(source_dir)
+    if os.path.dirname(source_dir) != os.path.abspath(decomp_dir):
+        raise ValueError(f"分区必须是 decomp 的直接子目录: {source_dir}")
+    label = os.path.basename(source_dir)
+    _check_partition_label(label)
+    _check_partition_tree(source_dir)
     out_img = os.path.join(out_dir, f"{label}.img")
     if os.path.isfile(out_img):
         os.remove(out_img)
@@ -965,10 +1009,10 @@ def command_scan(project_dir: str, kind: str) -> None:
 
     if kind == "dir":
         for name in sorted(os.listdir(decomp_dir)):
-            if name == "config":
+            if name.casefold() in ("config", ".git"):
                 continue
             full = os.path.join(decomp_dir, name)
-            if os.path.isdir(full):
+            if os.path.isdir(full) and not os.path.islink(full):
                 info_lines = read_info_lines(os.path.join(cfg_dir, f"{name}_info"))
                 tag = "kernel" if (info_lines and info_lines[0] == "kernel") else ""
                 items.append({"value": name, "label": name, "extra": tag})

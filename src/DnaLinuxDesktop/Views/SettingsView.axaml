@@ -162,6 +162,9 @@
                           BorderThickness="1" CornerRadius="6" Padding="12,8">
                     <SelectableTextBlock Text="{Binding ProjectsRootDir}" FontFamily="monospace" TextWrapping="Wrap" />
                   </Border>
+                  <Button Content="{Binding L[ChooseProjectBase]}" Click="ChooseProjectBase" />
+                  <TextBlock Text="{Binding L[ProjectBaseHint]}" TextWrapping="Wrap" Foreground="{DynamicResource MutedTextBrush}" />
+                  <TextBlock Text="{Binding ProjectBaseError}" TextWrapping="Wrap" IsVisible="{Binding !!ProjectBaseError}" />
                 </StackPanel>
                 <StackPanel Grid.Column="2" Spacing="6">
                   <TextBlock Text="{Binding L[ConfigDirLabel]}" FontSize="12.5" Foreground="{DynamicResource MutedTextBrush}" />

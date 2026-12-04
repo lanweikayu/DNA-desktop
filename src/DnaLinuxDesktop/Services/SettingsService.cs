@@ -15,7 +15,7 @@ public class SettingsService
 
     public void Load()
     {
-        AppPaths.EnsureDirectories();
+        AppPaths.EnsureConfigDirectories();
         try
         {
             if (File.Exists(AppPaths.SettingsFile))
@@ -40,9 +40,15 @@ public class SettingsService
 
     public void Save()
     {
-        AppPaths.EnsureDirectories();
+        AppPaths.EnsureConfigDirectories();
         var json = JsonSerializer.Serialize(Current, JsonOpts);
-        File.WriteAllText(AppPaths.SettingsFile, json);
+        var temporary = Path.Combine(AppPaths.ConfigDir, $"settings-{Guid.NewGuid():N}.tmp");
+        try
+        {
+            File.WriteAllText(temporary, json);
+            File.Move(temporary, AppPaths.SettingsFile, overwrite: true);
+        }
+        finally { File.Delete(temporary); }
         Apply();
     }
 

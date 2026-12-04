@@ -80,6 +80,19 @@ public partial class WorkspaceView : UserControl
         _ = anim.RunAsync(ActionDetailPanel, _animCts.Token);
     }
 
+    private async void OnVersionsClick(object? sender, RoutedEventArgs e)
+    {
+        if (DataContext is not WorkspaceViewModel vm || vm.Terminal.IsBusy ||
+            TopLevel.GetTopLevel(this) is not Window owner) return;
+        var window = new DecompVersionsWindow(Path.Combine(vm.ProjectPath, "decomp"));
+        await window.ShowDialog(owner);
+        if (window.WorktreeChanged)
+        {
+            vm.FileManager.Refresh();
+            await vm.RefreshActiveActionListAsync();
+        }
+    }
+
     private async void OnBrowseBinFileClick(object? sender, RoutedEventArgs e)
     {
         if (DataContext is not WorkspaceViewModel vm) return;

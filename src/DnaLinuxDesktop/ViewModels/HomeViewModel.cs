@@ -78,6 +78,13 @@ public partial class HomeViewModel : ObservableObject
         _onOpenSettings = onOpenSettings;
     }
 
+    public void ProjectsRootChanged()
+    {
+        ResetToMainMenu();
+        OnPropertyChanged(nameof(ProjectsRootDisplay));
+        RefreshProjects();
+    }
+
     public void ResetToMainMenu()
     {
         ModalError = string.Empty;

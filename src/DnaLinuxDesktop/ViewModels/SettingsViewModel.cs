@@ -26,6 +26,46 @@ public partial class SettingsViewModel : ObservableObject
     [ObservableProperty] private int _ext4SparePercent = 1;
     [ObservableProperty] private bool _createTextBackup = true;
 
+    public event Action? ProjectsRootChanged;
+    [ObservableProperty] private string _projectBaseError = string.Empty;
+
+    public void SetProjectBase(string parent)
+    {
+        ProjectBaseError = string.Empty;
+        var service = SettingsService.Instance;
+        var previous = service.Current.ProjectBaseDirectory;
+        var oldRoot = ProjectsRootDir;
+        try
+        {
+            if (!Path.IsPathFullyQualified(parent) || !Directory.Exists(parent))
+                throw new DirectoryNotFoundException(parent);
+            parent = Path.TrimEndingDirectorySeparator(Path.GetFullPath(parent));
+            var root = Path.Combine(parent, "DNA");
+            AppPaths.ValidateProjectRoot(root);
+            Directory.CreateDirectory(root);
+            // Ensure the selected root can actually hold and enumerate projects.
+            using (var probe = new FileStream(Path.Combine(root, $".dna-check-{Guid.NewGuid():N}"),
+                       FileMode.CreateNew, FileAccess.Write, FileShare.None, 1, FileOptions.DeleteOnClose)) { }
+            _ = Directory.EnumerateDirectories(root).FirstOrDefault();
+            service.Current.ProjectBaseDirectory = parent;
+            service.Save();
+        }
+        catch (Exception ex)
+        {
+            service.Current.ProjectBaseDirectory = previous;
+            ProjectBaseError = ex.Message;
+            return;
+        }
+        NotifyRootChange(oldRoot);
+    }
+
+    private void NotifyRootChange(string oldRoot)
+    {
+        if (oldRoot == ProjectsRootDir) return;
+        OnPropertyChanged(nameof(ProjectsRootDir));
+        ProjectsRootChanged?.Invoke();
+    }
+
     public string ProjectsRootDir => AppPaths.ProjectsRootDir;
     public string ConfigDir => AppPaths.ConfigDir;
 
@@ -90,7 +130,10 @@ public partial class SettingsViewModel : ObservableObject
     [RelayCommand]
     private void ResetDefaults()
     {
+        var oldRoot = ProjectsRootDir;
         SettingsService.Instance.ResetDefaults();
+        ProjectBaseError = string.Empty;
+        NotifyRootChange(oldRoot);
         LoadFromService();
         TerminalLogService.Instance.FontSize = TerminalFontSize;
         TerminalLogService.Instance.Info("已恢复默认设置");

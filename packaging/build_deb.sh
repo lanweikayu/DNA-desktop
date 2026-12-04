@@ -88,13 +88,13 @@ Package: dna-desktop-linux
 Provides: dna-linux-desktop (= 1.0.0)
 Conflicts: dna-linux-desktop
 Replaces: dna-linux-desktop
-Version: 1.0.0
+Version: 1.2.0
 Section: devel
 Priority: optional
 Architecture: amd64
 Installed-Size: ${INSTALLED_KB}
 Maintainer: DNA-desktop-linux Maintainer <dev@dna-linux.local>
-Depends: python3, python3-protobuf, python3-httpx, python3-zstd, e2fsprogs, android-sdk-libsparse-utils, libfontconfig1, libice6, libsm6, libx11-6, libxcursor1, libxext6, libxi6, libxrandr2, libgl1
+Depends: git, python3, python3-protobuf, python3-httpx, python3-zstd, e2fsprogs, android-sdk-libsparse-utils, libfontconfig1, libice6, libsm6, libx11-6, libxcursor1, libxext6, libxi6, libxrandr2, libgl1
 Recommends: fonts-wqy-microhei | fonts-noto-cjk
 Description: DNA-desktop-linux Android ROM Unpack and Repack GUI
  A Linux desktop GUI built with Avalonia UI for unpacking, repacking,
