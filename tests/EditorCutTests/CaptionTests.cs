@@ -2,13 +2,36 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Media.Imaging;
 using Avalonia.Styling;
+using System.Runtime.InteropServices;
 using DnaLinuxDesktop.Views;
 using SkiaSharp;
 
 static class CaptionTests
 {
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    private static extern nint SendMessage(nint window, uint message, nint wParam, nint lParam);
+
+    private static void CheckWindowIcons()
+    {
+        // The editor and archive browser each open as independent taskbar windows.
+        foreach (var window in new Window[] { new TextEditorWindow(), new ArchivePreviewWindow(), new Window() })
+        {
+            try
+            {
+                window.Show();
+                var hwnd = window.TryGetPlatformHandle()?.Handle ?? 0;
+                const uint WM_GETICON = 0x007F;
+                if (window.Icon == null || hwnd == 0 || SendMessage(hwnd, WM_GETICON, 1, 0) == 0)
+                    throw new Exception($"Missing native application icon on {window.GetType().Name}");
+            }
+            finally { window.Close(); }
+        }
+        Console.WriteLine("PASS native icons for independent windows and dialogs");
+    }
+
     public static async Task Run()
     {
+        CheckWindowIcons();
         var w = new DecompVersionsWindow();
         try {
             w.Show();

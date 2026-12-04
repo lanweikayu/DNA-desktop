@@ -3,6 +3,8 @@
            UpgradeCode="7986BCC8-1296-4E96-94ED-566235D60C38" Scope="perMachine">
     <MajorUpgrade AllowSameVersionUpgrades="yes" Schedule="afterInstallInitialize"
                   DowngradeErrorMessage="A newer version of DNA-desktop-windows is installed." />
+    <Icon Id="DnaIcon.exe" SourceFile="$(AppDir)\DNA.exe" />
+    <Property Id="ARPPRODUCTICON" Value="DnaIcon.exe" />
     <MediaTemplate EmbedCab="yes" CompressionLevel="high" />
     <StandardDirectory Id="ProgramFiles64Folder">
       <Directory Id="INSTALLFOLDER" Name="DNA Desktop" />
@@ -12,7 +14,7 @@
       <Component Directory="INSTALLFOLDER">
         <File Id="DnaExe" Source="$(AppDir)\DNA.exe" KeyPath="yes">
           <Shortcut Id="StartMenu" Name="DNA-desktop-windows" Directory="ProgramMenuFolder"
-                    Advertise="yes" WorkingDirectory="INSTALLFOLDER" />
+                    Advertise="yes" WorkingDirectory="INSTALLFOLDER" Icon="DnaIcon.exe" IconIndex="0" />
         </File>
         <Environment Id="CommandPath" Name="PATH" Value="[INSTALLFOLDER]"
                      Action="set" Part="last" System="yes" />

@@ -6,6 +6,10 @@
   <Application.Styles>
     <FluentTheme />
 
+    <Style Selector=":is(Window)">
+      <Setter Property="Icon" Value="/Assets/dna-logo.png" />
+    </Style>
+
     <Style Selector="Window">
       <Setter Property="FontFamily" Value="Microsoft YaHei UI, Segoe UI, Noto Sans CJK SC, Noto Sans SC, WenQuanYi Micro Hei, Droid Sans Fallback, Inter, DejaVu Sans, sans-serif" />
     </Style>

@@ -38,7 +38,7 @@ jobs:
           if ($install.ExitCode -ne 0) { throw "MSI install failed ($($install.ExitCode))" }
           try {
               if (!(Test-Path -LiteralPath $menu) -or !(Test-CommandPath)) { throw 'Missing Start menu or PATH entry' }
-              ./tests/test_windows.ps1 -AppDir $app
+              ./tests/test_windows.ps1 -AppDir $app -Msi $msi -VerifyInstalledIcons
           } finally {
               $remove = Start-Process msiexec.exe -ArgumentList "/x `"$msi`" /qn /norestart" -Wait -PassThru -WindowStyle Hidden
               if ($remove.ExitCode -ne 0) { throw "MSI uninstall failed ($($remove.ExitCode))" }

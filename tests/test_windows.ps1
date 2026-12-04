@@ -2,17 +2,21 @@
 param(
     [Parameter(ParameterSetName = 'Installed', Mandatory)]
     [string]$AppDir,
+    [Parameter(ParameterSetName = 'Installed')]
+    [switch]$VerifyInstalledIcons,
     [string]$Dotnet = 'dotnet',
-    [Parameter(ParameterSetName = 'Installer')]
     [string]$Msi = (Join-Path $PSScriptRoot '../artifacts/DNA-desktop-windows-x64.msi')
 )
 $ErrorActionPreference = 'Stop'
 $repo = Split-Path $PSScriptRoot -Parent
 $Dotnet = (Get-Command $Dotnet -ErrorAction Stop).Source
+. "$PSScriptRoot/windows_msi_icons.ps1"
 if ($AppDir) {
     $AppDir = (Resolve-Path -LiteralPath $AppDir).Path
-} else {
+}
+if (!$AppDir -or $VerifyInstalledIcons -or $PSBoundParameters.ContainsKey('Msi')) {
     $Msi = (Resolve-Path -LiteralPath $Msi).Path
+    $msiIcon = Get-MsiIconInfo $Msi
 }
 $scratch = New-Item -ItemType Directory (Join-Path ([IO.Path]::GetTempPath()) ("dna-win-tests-" + [guid]::NewGuid()))
 $envNames = 'DNA_TEST_APP_DIR', 'DNA_PYTHON', 'DNA_TOOLS_DIR', 'DNA_HOME', 'DNA_ENGINE', 'DNA_MCP_SERVER', 'PYTHONUTF8', 'PYTHONIOENCODING', 'PATH'
@@ -38,6 +42,15 @@ try {
         $AppDir = Join-Path $image 'PFiles64/DNA Desktop'
     }
     $app = (Resolve-Path -LiteralPath $AppDir).Path
+    $exe = Join-Path $app 'DNA.exe'
+    if ($msiIcon -and (Get-FileHash -LiteralPath $exe).Hash -ne $msiIcon.Hash) {
+        throw 'MSI Icon.Data differs from the packaged DNA.exe'
+    }
+    $iconPaths = @($exe)
+    if ($VerifyInstalledIcons) {
+        $iconPaths += Get-InstalledIconPaths $msiIcon.ProductCode $exe
+    }
+    Test-ShellIconPixels "$repo/src/DnaLinuxDesktop/Assets/dna-logo.ico" $iconPaths
     $python = Join-Path $app 'python/python.exe'
     $env:DNA_PYTHON = $python
     $env:DNA_TOOLS_DIR = Join-Path $app tools
