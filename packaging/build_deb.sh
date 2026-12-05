@@ -3,6 +3,8 @@ set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 SRC_APP="${ROOT_DIR}/src/DnaLinuxDesktop"
+PROJECT="${SRC_APP}/DnaLinuxDesktop.csproj"
+VERSION="$(dotnet msbuild "${PROJECT}" -nologo -getProperty:Version)"
 mkdir -p "${ROOT_DIR}/packaging/stage"
 BUILD_DIR="$(mktemp -d "${ROOT_DIR}/packaging/stage/build.XXXXXXXX")"
 trap 'rm -rf -- "${BUILD_DIR}"' EXIT
@@ -10,7 +12,7 @@ STAGE_DIR="${BUILD_DIR}/package"
 DEB_OUT="${ROOT_DIR}/DNA-desktop-linux-install.deb"
 
 echo ">>> [1/5] Publishing self-contained Avalonia app (linux-x64)..."
-dotnet publish "${SRC_APP}/DnaLinuxDesktop.csproj" \
+dotnet publish "${PROJECT}" \
   -c Release \
   -r linux-x64 \
   --self-contained true \
@@ -88,7 +90,7 @@ Package: dna-desktop-linux
 Provides: dna-linux-desktop (= 1.0.0)
 Conflicts: dna-linux-desktop
 Replaces: dna-linux-desktop
-Version: 1.2.0
+Version: ${VERSION}
 Section: devel
 Priority: optional
 Architecture: amd64

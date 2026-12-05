@@ -37,6 +37,7 @@ import imgextractor
 import lpunpack as lpunpack_mod
 import payload_dumper
 import sdat2img as sdat_mod
+from android_fs_config import permission_args
 
 
 def get_tools_dir() -> str:
@@ -62,7 +63,16 @@ def resolve_tool(name: str) -> str:
     return local_bin
 
 
-def run_cmd(cmd: List[str], cwd: Optional[str] = None, check: bool = True) -> int:
+# sload.f2fs may report a failed load or SELinux lookup and still exit zero.
+_F2FS_FULL = r"\[reserve_new_block:\s*\d+\]\s+(?:Not enough space\b|Can't find free block\b)"
+_F2FS_FAILURE = re.compile(
+    _F2FS_FULL
+    + r"|\[f2fs_sload:\s*\d+\]\s+Failed to (?:configure files|build due to|set selinux for root)"
+    + r"|\[set_selinux_xattr:\s*\d+\]\s+cannot lookup security context for "
+)
+
+
+def run_cmd(cmd: List[str], cwd: Optional[str] = None, check: bool = True, *, failure_pattern=None) -> int:
     """Execute a subprocess and stream all stdout/stderr live (NEVER > /dev/null)."""
     env = os.environ.copy()
     tools_dir = get_tools_dir()
@@ -81,13 +91,18 @@ def run_cmd(cmd: List[str], cwd: Optional[str] = None, check: bool = True) -> in
     )
     assert proc.stdout is not None
     tail_lines: List[str] = []
+    reported_failure = None
     for line in proc.stdout:
         sys.stdout.write(line)
         sys.stdout.flush()
         if len(tail_lines) >= 40:
             tail_lines.pop(0)
         tail_lines.append(line)
+        if failure_pattern and reported_failure is None and failure_pattern.search(line):
+            reported_failure = line.strip()
     rc = proc.wait()
+    if check and reported_failure:
+        raise RuntimeError(f"{os.path.basename(cmd[0])} 报告失败（退出码 {rc}）：{reported_failure}")
     if check and rc != 0:
         detail = "".join(tail_lines[-10:]).strip()
         raise RuntimeError(f"命令执行失败 (退出码 {rc}): {' '.join(cmd)}" + (f"\n{detail}" if detail else ""))
@@ -517,9 +532,18 @@ def repack_directory(
 
     # Patch fs_config & file_contexts (creates defaults if missing, preserves existing permissions)
     print(f"> 正在同步权限配置: {label}_fs_config & {label}_file_contexts", flush=True)
-    inode_count = fspatch_mod.fspatch(source_dir, fsconfig) + 12
+    permission_records = {}
+    inode_count = fspatch_mod.fspatch(source_dir, fsconfig, records=permission_records) + 12
     inode_count = max(inode_count, 128)
     fspatch_mod.filepatch(source_dir, contexts, for_f2fs=(fs_type == "f2fs"))
+
+    def run_packer(tool, args):
+        with permission_args(source_dir, fsconfig, permission_records, fs_type) as options:
+            cmd = [resolve_tool(tool), *options, *args]
+            if tool == "sload.f2fs":
+                run_cmd(cmd, failure_pattern=_F2FS_FAILURE)
+            else:
+                run_cmd(cmd)
 
     if fs_type == "ext4":
         print(f"> 开始合成：{label}.img <ext4> (预留空间 {spare_percent}%)", flush=True)
@@ -547,13 +571,10 @@ def repack_directory(
 
         block_size = 4096
         blocks = math.ceil(target_size / block_size)
-        e2fsdroid_cmd = [
-            resolve_tool("e2fsdroid"),
+        e2fsdroid_args = [
             "-e",
             "-T",
             "1230768000",
-            "-C",
-            fsconfig,
             "-S",
             contexts,
             "-f",
@@ -562,8 +583,8 @@ def repack_directory(
             f"/{label}",
         ]
         if rw_mode == 0:
-            e2fsdroid_cmd.append("-s")
-        e2fsdroid_cmd.append(out_img)
+            e2fsdroid_args.append("-s")
+        e2fsdroid_args.append(out_img)
 
         max_attempts = 3
         for attempt in range(max_attempts):
@@ -591,7 +612,7 @@ def repack_directory(
             ]
             try:
                 run_cmd(mke2fs_cmd)
-                run_cmd(e2fsdroid_cmd)
+                run_packer("e2fsdroid", e2fsdroid_args)
                 break
             except Exception as exc:
                 if os.path.isfile(out_img):
@@ -620,19 +641,17 @@ def repack_directory(
     elif fs_type == "erofs":
         print(f"> 开始合成: {label}.img <erofs>", flush=True)
         z_arg = f"-z{erofs_mode}" if erofs_mode == "lz4" else f"-z{erofs_mode},{erofs_level}"
-        mkerofs_cmd = [
-            resolve_tool("mkfs.erofs"),
+        mkerofs_args = [
             "-T",
             "1230768000",
             z_arg,
             f"--mount-point=/{label}",
-            f"--fs-config-file={fsconfig}",
             f"--file-contexts={contexts}",
             out_img,
             source_dir,
         ]
         try:
-            run_cmd(mkerofs_cmd)
+            run_packer("mkfs.erofs", mkerofs_args)
         except Exception:
             if os.path.isfile(out_img):
                 os.remove(out_img)
@@ -644,7 +663,6 @@ def repack_directory(
         f2size = max(get_dir_size(source_dir, spare_percent=spare_percent, inode_count=inode_count) + 18489344, 67108864)
         # Align to 4096
         f2size = math.ceil(f2size / 4096) * 4096
-        run_cmd(["truncate", "-s", str(f2size), out_img])
         mkf2fs_cmd = [
             resolve_tool("mkfs.f2fs"),
             "-f",
@@ -662,12 +680,9 @@ def repack_directory(
             "4096",
             out_img,
         ]
-        sload_cmd = [
-            resolve_tool("sload.f2fs"),
+        sload_args = [
             "-T",
             "1230768000",
-            "-C",
-            fsconfig,
             "-s",
             contexts,
             "-f",
@@ -676,11 +691,26 @@ def repack_directory(
             f"/{label}",
         ]
         if f2fs_compress:
-            sload_cmd.append("-c")
-        sload_cmd.append(out_img)
+            sload_args.append("-c")
+        sload_args.append(out_img)
         try:
-            run_cmd(mkf2fs_cmd)
-            run_cmd(sload_cmd)
+            for attempt in range(2):
+                # Start each attempt with a fresh sparse file and a newly formatted image.
+                with open(out_img, "wb") as image:
+                    image.truncate(f2size)
+                run_cmd(mkf2fs_cmd)
+                try:
+                    run_packer("sload.f2fs", sload_args)
+                    break
+                except RuntimeError as exc:
+                    # sload can exhaust free blocks reserved by mkfs in a nearly full image.
+                    # Match its allocator diagnostic; host write and permission errors must propagate.
+                    if attempt or not re.search(_F2FS_FULL, str(exc)):
+                        raise
+                    mib = 1024 * 1024
+                    growth = min(256, max(32, math.ceil(f2size / (8 * mib)))) * mib
+                    f2size += growth
+                    print(f"> F2FS 镜像空间不足，增加 {growth // mib} MiB 后重新格式化并打包", flush=True)
         except Exception:
             if os.path.isfile(out_img):
                 os.remove(out_img)

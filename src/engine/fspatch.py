@@ -4,29 +4,47 @@ Android fs_config and file_contexts auto-patcher before repacking.
 Reverse-engineered from DNA-Android (fspatch module) via IDA Pro.
 """
 import os
-from typing import Dict, List, Tuple
+import re
+from typing import Dict, List
 
 ESCAPE_SYMBOLS = r"\^$.|?*+(){}[]"
 
 
-def scanfs(file_path: str) -> Dict[str, List[str]]:
+_FS_FIELDS = re.compile(r"([0-9]+)[ \t]+([0-9]+)[ \t]+([0-7]{1,6})(?:[ \t]+(.*))?")
+
+
+def parse_fs_record(line, known_paths=None):
+    """Split a canned record at uid/gid/mode. Paths and link targets may contain spaces."""
+    line = line.rstrip("\r\n")
+    fallback = None
+    for separator in re.finditer(r"[ \t]+(?=[0-9])", line):
+        fields = _FS_FIELDS.fullmatch(line, separator.end())
+        if not fields:
+            continue
+        name = line[:separator.start()]
+        uid, gid, mode, extra = fields.groups()
+        record = name, [uid, gid, mode, *([extra] if extra else [])]
+        # Older sidecars have no quoting. A filename may itself contain three
+        # numbers, so use the actual partition entries to disambiguate it.
+        if known_paths is not None and (name.rstrip("/") or "/") not in known_paths:
+            continue
+        if not extra or extra.startswith("capabilities="):
+            return record
+        if fallback is None or known_paths is not None:
+            fallback = record
+    return fallback
+
+
+def scanfs(file_path: str, known_paths=None) -> Dict[str, List[str]]:
     fsconfig: Dict[str, List[str]] = {}
     if not os.path.isfile(file_path):
         return fsconfig
     with open(file_path, "r", encoding="utf-8-sig", errors="ignore") as fsfile:
-        for line in fsfile.readlines():
-            line = line.strip()
-            if not line:
-                continue
-            parts = line.split(maxsplit=4)
-            if len(parts) < 4:
-                continue
-            filepath = parts[0]
-            uid, gid, mode = parts[1], parts[2], parts[3]
-            if len(parts) > 4:
-                fsconfig[filepath] = [uid, gid, mode, parts[4]]
-            else:
-                fsconfig[filepath] = [uid, gid, mode]
+        for line in fsfile:
+            record = parse_fs_record(line, known_paths)
+            if record:
+                filepath, values = record
+                fsconfig[filepath] = values
     return fsconfig
 
 
@@ -35,23 +53,23 @@ def scanfsdir(folder: str) -> List[str]:
     allfile = ["/", name, f"{name}/lost+found"]
     for root, dirs, files in os.walk(folder):
         for d in dirs:
-            rel = os.path.join(root, d).replace(folder, name, 1).replace("\\", "/")
+            rel = os.path.join(name, os.path.relpath(os.path.join(root, d), folder))
             allfile.append(rel)
         for f in files:
-            rel = os.path.join(root, f).replace(folder, name, 1).replace("\\", "/")
+            rel = os.path.join(name, os.path.relpath(os.path.join(root, f), folder))
             allfile.append(rel)
     return allfile
 
 
-def fspatch(dirpath: str, fsconfig_path: str) -> int:
+def fspatch(dirpath: str, fsconfig_path: str, *, records=None) -> int:
     """
     Synchronize fs_config with actual files in dirpath.
     Returns total entry count.
     """
     dirpath = os.path.abspath(dirpath)
-    origfs = scanfs(fsconfig_path)
     allfiles = scanfsdir(dirpath)
-    newfs: Dict[str, List[str]] = {}
+    origfs = scanfs(fsconfig_path, set(allfiles))
+    newfs: Dict[str, List[str]] = {} if records is None else records
     parent_dir = os.path.dirname(dirpath)
 
     for entry in allfiles:
@@ -63,7 +81,7 @@ def fspatch(dirpath: str, fsconfig_path: str) -> int:
             newfs[entry] = ["0", "0", "0755"]
         else:
             full_path = os.path.join(parent_dir, entry)
-            if os.path.isdir(full_path) or entry.endswith("/lost+found"):
+            if not os.path.islink(full_path) and (os.path.isdir(full_path) or entry.endswith("/lost+found")):
                 newfs[entry] = ["0", "0", "0755"]
             elif os.path.islink(full_path):
                 target = os.readlink(full_path)
@@ -93,9 +111,11 @@ def scanfile(file_path: str) -> Dict[str, str]:
             line = line.strip()
             if not line or line.startswith("#"):
                 continue
-            parts = line.split()
-            if len(parts) >= 2:
-                context[parts[0]] = parts[1]
+            # Extractors can write the literal path, including spaces. The
+            # SELinux context is the final field, optionally followed by a comment.
+            parts = re.split(r"[ \t]+(?=\S+:\S+:\S+|<<none>>)", line, maxsplit=1)
+            if len(parts) == 2:
+                context[parts[0]] = parts[1].split()[0]
     return context
 
 
@@ -116,10 +136,10 @@ def scanfiledir(folder: str) -> List[str]:
     ]
     for root, dirs, files in os.walk(folder):
         for d in dirs:
-            rel = "/" + os.path.join(root, d).replace(folder, name, 1).replace("\\", "/")
+            rel = "/" + os.path.join(name, os.path.relpath(os.path.join(root, d), folder))
             allfile.append(rel)
         for f in files:
-            rel = "/" + os.path.join(root, f).replace(folder, name, 1).replace("\\", "/")
+            rel = "/" + os.path.join(name, os.path.relpath(os.path.join(root, f), folder))
             allfile.append(rel)
     return allfile
 
@@ -137,20 +157,35 @@ def filepatch(dirpath: str, contexts_path: str, for_f2fs: bool = False) -> int:
         if name in ("vendor", "odm", "vendor_dlkm", "odm_dlkm")
         else "u:object_r:system_file:s0"
     )
-    # Pick root context from existing file_contexts if available
-    root_ctx = origctx.get(f"/{name}", origctx.get("/", default_ctx)) or default_ctx
+    # The native libselinux readers take ASCII patterns matched against UTF-8 bytes.
+    # Use byte escapes for spaces as well as non-ASCII, including in the mount point.
+    def context_rule(path, suffix=""):
+        escaped = _escape_context_path(path)
+        encoded = "".join(chr(b) if 33 <= b <= 126 else f"\\x{b:02x}"
+                          for b in escaped.encode("utf-8"))
+        pattern = encoded
+        if "\\" in encoded.split("/", 2)[1]:
+            # Disable the literal first-component index for escaped mount names.
+            pattern = "/()" + encoded[1:]
+        # extract.erofs escapes dots but may keep other regex punctuation literal.
+        erofs_path = path.replace(".", r"\.")
+        keys = (pattern, encoded, escaped, erofs_path, path)
+        label = next((origctx[k + suffix] for k in keys if k + suffix in origctx), None)
+        return pattern + suffix, label
 
+    mount = f"/{name}"
+    _, mount_ctx = context_rule(mount)
+    root_ctx = mount_ctx or origctx.get("/") or default_ctx
     new_contexts: Dict[str, str] = {}
     for raw_path in scanfiledir(dirpath):
-        escaped = _escape_context_path(raw_path)
-        selinux = origctx.get(escaped) or origctx.get(raw_path)
-        if not selinux:
-            selinux = root_ctx if raw_path in ("/", f"/{name}", f"/{name}/", f"/{name}/lost+found") else default_ctx
-        new_contexts[escaped] = selinux
+        pattern, label = context_rule(raw_path)
+        if not label:
+            label = root_ctx if raw_path in ("/", mount, mount + "/", mount + "/lost+found") else default_ctx
+        new_contexts[pattern] = label
 
     if for_f2fs:
-        # sload.f2fs looks up wildcard /<name>(/.*)? for root & mountpoint fallback
-        new_contexts[f"/{name}(/.*)?"] = root_ctx
+        pattern, label = context_rule(mount, "(/.*)?")
+        new_contexts[pattern] = label or root_ctx
 
     os.makedirs(os.path.dirname(os.path.abspath(contexts_path)), exist_ok=True)
     with open(contexts_path, "w", encoding="utf-8", newline="\n") as f:

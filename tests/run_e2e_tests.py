@@ -9,6 +9,8 @@ import http.server
 import json
 import lzma
 import os
+from pathlib import Path
+import re
 import shutil
 import signal
 import socketserver
@@ -43,6 +45,66 @@ def run_cli(*args):
         print("STDERR:\n" + p.stderr)
         raise SystemExit(1)
     return p.stdout
+
+
+def verify_unicode_repack(project, fs):
+    project = Path(project)
+    config = project / "decomp" / "config"
+    config.mkdir(parents=True, exist_ok=True)
+    label = f"locale_{fs}"
+    tree = project / "decomp" / label
+    (tree / "语言 资源" / "简体").mkdir(parents=True)
+    samples = {
+        "中文.txt": "你好".encode(),
+        "新建": b"first word only",
+        "新建 文本文档.txt": b"original document",
+        "新建 文本文档 (2).txt": b"second document with punctuation",
+        "语言 资源/简体/版本 2026 12 0640.txt": bytes(range(256)),
+    }
+    for name, content in samples.items():
+        (tree / name).write_bytes(content)
+    link = "中文 链接"
+    target = "新建 文本文档 (2).txt"
+    (tree / link).symlink_to(target)
+
+    permissions = {}
+    contexts = {}
+    for i, name in enumerate([*samples, "语言 资源", "语言 资源/简体", link]):
+        mode = "0777" if name == link else "0750" if (tree / name).is_dir() else "0640"
+        permissions[name] = f"{1001 + i} {2002 + i} {mode}"
+        contexts[name] = f"u:object_r:dna_test_{i}_file:s0"
+    (config / f"{label}_fs_config").write_text(
+        "".join(f"{label}/{name}\t{attrs}\n" for name, attrs in permissions.items()), encoding="utf-8-sig"
+    )
+    (config / f"{label}_file_contexts").write_text(
+        "".join(f"/{label}/{name} {ctx}\n" for name, ctx in contexts.items()), encoding="utf-8-sig"
+    )
+
+    run_cli("repack", label, "--project", str(project), "--fs", fs, "--format", "0")
+    restored_label = f"restored_{fs}"
+    image = project / "input" / f"{restored_label}.img"
+    shutil.copyfile(project / "out" / f"{label}.img", image)
+    run_cli("extract", image.name, "--project", str(project))
+    restored = project / "decomp" / restored_label
+    for name, content in samples.items():
+        assert (restored / name).read_bytes() == content, (fs, name)
+    assert os.readlink(restored / link) == target, (fs, link)
+
+    # Extractors can write literal paths mixed with escaped punctuation. Repacking
+    # the extracted tree exercises consumption of those exact permission and label records.
+    run_cli("repack", restored_label, "--project", str(project), "--fs", fs, "--format", "0")
+    fs_lines = (config / f"{restored_label}_fs_config").read_text(encoding="utf-8").splitlines()
+    context_lines = (config / f"{restored_label}_file_contexts").read_bytes().splitlines()
+    for name, attrs in permissions.items():
+        entry = f"{restored_label}/{name} {attrs}"
+        assert any(line == entry or line.startswith(entry + " ") for line in fs_lines), (fs, name, attrs)
+        path = f"/{restored_label}/{name}".encode("utf-8")
+        expected = contexts[name].encode("ascii")
+        assert any(
+            value == expected and re.fullmatch(pattern, path)
+            for pattern, value in (line.rsplit(None, 1) for line in context_lines if line.strip())
+        ), (fs, name, expected)
+    print(f"  [OK] {fs}: Chinese names, spaces, numeric components, symlink and Android metadata.")
 
 
 def main():
@@ -117,6 +179,9 @@ def main():
         assert os.path.isfile(os.path.join(dec, "p_f2fs/build.prop"))
         assert os.path.isfile(os.path.join(dec, "config/p_f2fs_fs_config"))
         assert os.path.isfile(os.path.join(dec, "config/p_f2fs_file_contexts"))
+
+        for fs in ("ext4", "erofs", "f2fs"):
+            verify_unicode_repack(proj, fs)
 
         # Clean re-unpack test: user-added files (including read-only dir/file) & stale config lines MUST disappear
         for pname in ("p_ext4", "p_erofs"):

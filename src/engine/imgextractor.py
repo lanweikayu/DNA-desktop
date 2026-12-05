@@ -109,7 +109,7 @@ class Extractor:
         def scan_dir(root_inode, root_path: str = "") -> None:
             nonlocal extracted_count
             for entry_name, entry_inode_idx, entry_type in root_inode.open_dir():
-                if entry_name in (".", "..") or entry_name.endswith(" (2)"):
+                if entry_name in (".", ".."):
                     continue
                 extracted_count += 1
                 if extracted_count % 500 == 0:
