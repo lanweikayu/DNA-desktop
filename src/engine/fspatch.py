@@ -4,30 +4,46 @@ Android fs_config and file_contexts auto-patcher before repacking.
 Reverse-engineered from DNA-Android (fspatch module) via IDA Pro.
 """
 import os
-from typing import Dict, List, Tuple
+import re
+from typing import Dict, List
 from rom_links import mark_system, read_link
 
 ESCAPE_SYMBOLS = r"\^$.|?*+(){}[]"
+_FS_FIELDS = re.compile(r"([0-9]+)[ \t]+([0-9]+)[ \t]+([0-7]{1,6})(?:[ \t]+(.*))?")
 
 
-def scanfs(file_path: str) -> Dict[str, List[str]]:
+def parse_fs_record(line, known_paths=None):
+    """Split a canned record at uid/gid/mode. Paths and link targets may contain spaces."""
+    line = line.rstrip("\r\n")
+    fallback = None
+    for separator in re.finditer(r"[ \t]+(?=[0-9])", line):
+        fields = _FS_FIELDS.fullmatch(line, separator.end())
+        if not fields:
+            continue
+        name = line[:separator.start()]
+        uid, gid, mode, extra = fields.groups()
+        record = name, [uid, gid, mode, *([extra] if extra else [])]
+        # Older sidecars have no quoting. A filename may itself contain three
+        # numbers, so use the actual partition entries to disambiguate it.
+        if known_paths is not None and (name.rstrip("/") or "/") not in known_paths:
+            continue
+        if not extra or extra.startswith("capabilities="):
+            return record
+        if fallback is None or known_paths is not None:
+            fallback = record
+    return fallback
+
+
+def scanfs(file_path: str, known_paths=None) -> Dict[str, List[str]]:
     fsconfig: Dict[str, List[str]] = {}
     if not os.path.isfile(file_path):
         return fsconfig
     with open(file_path, "r", encoding="utf-8-sig", errors="ignore") as fsfile:
-        for line in fsfile.readlines():
-            line = line.strip()
-            if not line:
-                continue
-            parts = line.split(maxsplit=4)
-            if len(parts) < 4:
-                continue
-            filepath = parts[0]
-            uid, gid, mode = parts[1], parts[2], parts[3]
-            if len(parts) > 4:
-                fsconfig[filepath] = [uid, gid, mode, parts[4]]
-            else:
-                fsconfig[filepath] = [uid, gid, mode]
+        for line in fsfile:
+            record = parse_fs_record(line, known_paths)
+            if record:
+                filepath, values = record
+                fsconfig[filepath] = values
     return fsconfig
 
 
@@ -44,15 +60,15 @@ def scanfsdir(folder: str) -> List[str]:
     return allfile
 
 
-def fspatch(dirpath: str, fsconfig_path: str) -> int:
+def fspatch(dirpath: str, fsconfig_path: str, *, records=None) -> int:
     """
     Synchronize fs_config with actual files in dirpath.
     Returns total entry count.
     """
     dirpath = os.path.abspath(dirpath)
-    origfs = scanfs(fsconfig_path)
     allfiles = scanfsdir(dirpath)
-    newfs: Dict[str, List[str]] = {}
+    origfs = scanfs(fsconfig_path, set(allfiles))
+    newfs: Dict[str, List[str]] = {} if records is None else records
     parent_dir = os.path.dirname(dirpath)
 
     for entry in allfiles:
@@ -101,9 +117,11 @@ def scanfile(file_path: str) -> Dict[str, str]:
             line = line.strip()
             if not line or line.startswith("#"):
                 continue
-            parts = line.split()
-            if len(parts) >= 2:
-                context[parts[0]] = parts[1]
+            # Extractors can write the literal path, including spaces. The
+            # SELinux context is the final field, optionally followed by a comment.
+            parts = re.split(r"[ \t]+(?=\S+:\S+:\S+|<<none>>)", line, maxsplit=1)
+            if len(parts) == 2:
+                context[parts[0]] = parts[1].split()[0]
     return context
 
 
@@ -140,31 +158,49 @@ def filepatch(dirpath: str, contexts_path: str, for_f2fs: bool = False) -> int:
     dirpath = os.path.abspath(dirpath)
     name = os.path.basename(dirpath)
     origctx = scanfile(contexts_path)
+    # extract.erofs writes a mix of literal and escaped punctuation, e.g.
+    # "文本文档 (2)\.txt". Windows filenames cannot contain a literal backslash.
+    if os.name == "nt":
+        for pattern, value in list(origctx.items()):
+            if "\\" in pattern:
+                literal = re.sub(r"\\([" + re.escape(ESCAPE_SYMBOLS) + "])", r"\1", pattern)
+                origctx.setdefault(literal, value)
     default_ctx = (
         "u:object_r:vendor_file:s0"
         if name in ("vendor", "odm", "vendor_dlkm", "odm_dlkm")
         else "u:object_r:system_file:s0"
     )
-    # Pick root context from existing file_contexts if available
-    root_ctx = origctx.get(f"/{name}", origctx.get("/", default_ctx)) or default_ctx
+    def context_rule(raw_path: str, suffix: str = ""):
+        escaped = _escape_context_path(raw_path)
+        encoded = escaped
+        if os.name == "nt":
+            # Windows libselinux matches ASCII PCRE against UTF-8 pathname bytes.
+            encoded = "".join(chr(b) if 33 <= b <= 126 else f"\\x{b:02x}"
+                              for b in escaped.encode("utf-8"))
+        pattern = encoded
+        if os.name == "nt" and "\\" in encoded.split("/", 2)[1]:
+            # libselinux indexes a plain first component as literal bytes before
+            # running PCRE. An empty group keeps escaped mount points out of that index.
+            pattern = "/()" + encoded[1:]
+        label = next((origctx[key + suffix] for key in (pattern, encoded, escaped, raw_path)
+                      if key + suffix in origctx), None)
+        return pattern + suffix, label
+
+    mount = f"/{name}"
+    _, mount_ctx = context_rule(mount)
+    root_ctx = mount_ctx or origctx.get("/") or default_ctx
 
     new_contexts: Dict[str, str] = {}
     for raw_path in scanfiledir(dirpath):
-        escaped = _escape_context_path(raw_path)
-        # Windows ports of libselinux accept ASCII PCRE patterns only. Match
-        # the original UTF-8 pathname bytes without changing directory names.
-        pattern = escaped
-        if os.name == 'nt':
-            pattern = ''.join(chr(byte) if 33 <= byte <= 126 else f'\\x{byte:02x}'
-                              for byte in escaped.encode('utf-8'))
-        selinux = origctx.get(pattern) or origctx.get(escaped) or origctx.get(raw_path)
+        pattern, selinux = context_rule(raw_path)
         if not selinux:
             selinux = root_ctx if raw_path in ("/", f"/{name}", f"/{name}/", f"/{name}/lost+found") else default_ctx
         new_contexts[pattern] = selinux
 
     if for_f2fs:
         # sload.f2fs looks up wildcard /<name>(/.*)? for root & mountpoint fallback
-        new_contexts[f"/{name}(/.*)?"] = root_ctx
+        pattern, selinux = context_rule(mount, "(/.*)?")
+        new_contexts[pattern] = selinux or root_ctx
 
     os.makedirs(os.path.dirname(os.path.abspath(contexts_path)), exist_ok=True)
     with open(contexts_path, "w", encoding="utf-8", newline="\n") as f:

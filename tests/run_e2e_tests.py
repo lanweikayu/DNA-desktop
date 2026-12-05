@@ -10,6 +10,7 @@ import json
 import lzma
 import os
 from pathlib import Path
+import re
 import shutil
 import socketserver
 import struct
@@ -44,6 +45,73 @@ def run_cli(*args):
         print("STDERR:\n" + p.stderr)
         raise SystemExit(1)
     return p.stdout
+
+
+def verify_windows_unicode_repack(project):
+    from rom_links import create_link, read_link
+
+    project = Path(project)
+    tree = project / "decomp" / "locale"
+    config = project / "decomp" / "config"
+    tree.mkdir()
+    (tree / "语言 资源" / "简体").mkdir(parents=True)
+    samples = {
+        "中文.txt": b"plain UTF-8 name",
+        "新建": b"first word only",
+        "新建 文本文档.txt": "中文正文\n".encode("utf-8"),
+        "新建 文本文档.txt.bak": b"different file with the same prefix",
+        "新建 文本文档 (2)": b"Windows duplicate name",
+        "新建 文本文档 (2).txt": b"Windows duplicate name with extension",
+        "语言 资源/简体/说明.txt": bytes(range(256)),
+    }
+    for name, content in samples.items():
+        (tree / name).write_bytes(content)
+    create_link("/system/中文.txt", tree / "link")
+
+    # Give each name its own metadata so an incorrectly matched prefix is visible.
+    permissions = {}
+    contexts = {}
+    for index, name in enumerate([*samples, "语言 资源", "语言 资源/简体"]):
+        mode = "0750" if (tree / name).is_dir() else "0640"
+        permissions[name] = f"{1001 + index} {2001 + index} {mode}"
+        contexts[name] = f"u:object_r:dna_test_{index}_file:s0"
+    (config / "locale_fs_config").write_text(
+        "".join(f"locale/{name}\t{attrs}\n" for name, attrs in permissions.items()), encoding="utf-8-sig"
+    )
+    (config / "locale_file_contexts").write_text(
+        "".join(f"/locale/{name} {context}\n" for name, context in contexts.items()), encoding="utf-8-sig"
+    )
+
+    for fs in ("ext4", "erofs", "f2fs"):
+        run_cli("repack", "locale", "--project", str(project), "--fs", fs, "--format", "0")
+        label = f"locale_{fs}"
+        image = project / "input" / f"{label}.IMG"
+        shutil.copy2(project / "out" / "locale.img", image)
+        assert image.name in [item["value"] for item in json.loads(run_cli("scan", str(project), "img"))]
+        run_cli("extract", f"{label}.img", "--project", str(project))
+        restored = project / "decomp" / label
+        for name, content in samples.items():
+            assert (restored / name).read_bytes() == content, (fs, name)
+        if fs == "f2fs":
+            assert read_link(restored / "link") == "/system/中文.txt"
+
+        fs_lines = (config / f"{label}_fs_config").read_text(encoding="utf-8").splitlines()
+        context_file = config / f"{label}_file_contexts"
+        if fs == "erofs":
+            # The extractor escapes dots but writes literal parentheses in its metadata.
+            # Check its original xattr and then the compiled rules used for the next repack.
+            name = "新建 文本文档 (2).txt"
+            assert f"/{label}/新建 文本文档 (2)\\.txt {contexts[name]}" in context_file.read_text(encoding="utf-8").splitlines()
+            run_cli("repack", label, "--project", str(project), "--fs", fs, "--format", "0")
+        context_lines = context_file.read_bytes().splitlines()
+        for name, attrs in permissions.items():
+            assert f"{label}/{name} {attrs}" in fs_lines, (fs, name, attrs)
+            path = f"/{label}/{name}".encode("utf-8")
+            expected = contexts[name].encode("ascii")
+            assert any(
+                context == expected and re.fullmatch(pattern, path)
+                for pattern, context in (line.rsplit(None, 1) for line in context_lines if line.strip())
+            ), (fs, name, expected)
 
 
 def main(home):
@@ -122,24 +190,7 @@ def main(home):
         assert os.path.isfile(os.path.join(dec, "config/p_f2fs_file_contexts"))
 
         if WINDOWS:
-            # A former Windows extractor returned mojibake and dropped inline SELinux xattrs.
-            tree = Path(dec, "locale")
-            tree.mkdir()
-            (tree / "中文").write_bytes(b"roundtrip")
-            create_link("/system/中文", tree / "link")
-            cfg = Path(dec, "config")
-            (cfg / "locale_fs_config").write_text("locale/中文\t1001  1002 0640\n", encoding="utf-8-sig")
-            (cfg / "locale_file_contexts").write_text("/locale/中文 u:object_r:dna_test_file:s0\n", encoding="utf-8-sig")
-            run_cli("repack", "locale", "--project", proj, "--fs", "f2fs", "--format", "0")
-            shutil.copy2(Path(out_d, "locale.img"), Path(inp, "locale.IMG"))
-            assert "locale.IMG" in [item["value"] for item in json.loads(run_cli("scan", proj, "img"))]
-            run_cli("extract", "locale.img", "--project", proj)
-            assert (tree / "中文").read_bytes() == b"roundtrip"
-            assert read_link(tree / "link") == "/system/中文"
-            assert ["locale/中文", "1001", "1002", "0640"] in [
-                line.split()[:4] for line in (cfg / "locale_fs_config").read_text(encoding="utf-8").splitlines()
-            ]
-            assert "u:object_r:dna_test_file:s0" in (cfg / "locale_file_contexts").read_text(encoding="utf-8")
+            verify_windows_unicode_repack(proj)
 
         # Clean re-unpack test: user-added files (including read-only dir/file) & stale config lines MUST disappear
         for pname in ("p_ext4", "p_erofs"):
