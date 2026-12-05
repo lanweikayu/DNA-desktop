@@ -79,25 +79,30 @@ public partial class FileManagerView : UserControl
 
     private async void OnOpenFileAsTextRequested(string filePath)
     {
+        var fileManager = _boundVm;
+        var project = fileManager?.ActiveProjectPath;
         FileListBox.ContextMenu?.Close();
         await Task.Delay(35);
         await Dispatcher.UIThread.InvokeAsync(() =>
         {
             var owner = TopLevel.GetTopLevel(this) as Window;
-            var vm = new TextEditorViewModel(filePath, onSaved: () => _boundVm?.NotifyExternalModification());
-            var win = new TextEditorWindow { DataContext = vm };
-            ShowCenteredDetached(win, owner);
+            if (owner == null) return;
+            SecondaryWindows.OpenEditor(owner, filePath, null,
+                () => new TextEditorViewModel(filePath, onSaved: () => fileManager?.NotifyExternalModification(project)));
         });
     }
 
     private async void OnOpenFileAsArchiveRequested(string filePath)
     {
+        var fileManager = _boundVm;
+        var project = fileManager?.ActiveProjectPath;
         FileListBox.ContextMenu?.Close();
         await Task.Delay(35);
         await Dispatcher.UIThread.InvokeAsync(() =>
         {
             var owner = TopLevel.GetTopLevel(this) as Window;
-            var vm = new ArchivePreviewViewModel(filePath, onFileSystemChanged: () => _boundVm?.NotifyExternalModification());
+            if (owner == null) return;
+            var vm = new ArchivePreviewViewModel(filePath, onFileSystemChanged: () => fileManager?.NotifyExternalModification(project));
             var win = new ArchivePreviewWindow { DataContext = vm };
             ShowCenteredDetached(win, owner);
         });

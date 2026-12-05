@@ -16,10 +16,13 @@ public partial class DecompVersionsWindow
 
     private void AttachMotion()
     {
-        Opened += async (_, _) => {
+        Opened += LoadOnFirstOpen;
+        async void LoadOnFirstOpen(object? sender, EventArgs e)
+        {
+            Opened -= LoadOnFirstOpen;
             if (_motionEnabled) _shellMotion = new Motion(VersionShell, .65, 1, 6, 0, 155);
             await Run(Load, readOnly: true);
-        };
+        }
         Closing += (_, e) => {
             // Delegate dismissal directly to the native window. Do not dim or disable
             // the visual tree or post a second Close while a large patch is displayed.

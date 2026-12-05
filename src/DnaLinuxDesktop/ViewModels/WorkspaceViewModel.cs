@@ -471,6 +471,13 @@ public partial class WorkspaceViewModel : ObservableObject
             ActionNotice = "当前已有任务正在执行，请等待完成或先点击停止任务。";
             return;
         }
+        var project = ProjectPath;
+        using var operation = WslgSession.IsActive && !string.IsNullOrEmpty(project) ? ProjectOperation.TryBegin(project) : null;
+        if (WslgSession.IsActive && operation == null)
+        {
+            ActionNotice = L["VerProjectBusy"];
+            return;
+        }
         ActionNotice = string.Empty;
 
         switch (SelectedAction)
@@ -515,6 +522,7 @@ public partial class WorkspaceViewModel : ObservableObject
                 break;
         }
 
+        if (ProjectPath != project) return;
         FileManager.Refresh();
         await RefreshActiveActionListAsync();
     }

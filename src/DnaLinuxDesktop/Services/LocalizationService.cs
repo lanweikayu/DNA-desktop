@@ -95,6 +95,7 @@ public class LocalizationService : INotifyPropertyChanged
         ["VerRestore"] = ("永久回退", "Permanent rollback"),
         ["VerInitializing"] = ("正在创建首次快照。需要读取并保存 decomp 中的文件；大型 ROM 可能需要几分钟或更久。", "Creating the first snapshot. Reading and storing a large ROM may take several minutes or longer."),
         ["VerSaving"] = ("正在保存修改到本地快照…", "Saving changes to the local snapshot…"),
+        ["VerProjectBusy"] = ("请等待当前工程操作完成后再试。", "Wait for the current project operation to finish, then try again."),
         ["VerLoading"] = ("正在读取，请稍候…", "Working\u2026"),
         ["VerPreviewing"] = ("临时回退中，原分支", "Temporary rollback; original branch"),
         ["VerMerging"] = ("合并尚未结束，请在 MCP 中处理", "Merge in progress; finish it in MCP"),

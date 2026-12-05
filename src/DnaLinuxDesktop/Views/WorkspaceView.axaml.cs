@@ -8,6 +8,7 @@ using Avalonia.Media;
 using Avalonia.Platform.Storage;
 using Avalonia.Styling;
 using DnaLinuxDesktop.ViewModels;
+using DnaLinuxDesktop.Services;
 
 namespace DnaLinuxDesktop.Views;
 
@@ -82,9 +83,16 @@ public partial class WorkspaceView : UserControl
 
     private async void OnVersionsClick(object? sender, RoutedEventArgs e)
     {
-        if (DataContext is not WorkspaceViewModel vm || vm.Terminal.IsBusy ||
+        if (DataContext is not WorkspaceViewModel vm ||
             TopLevel.GetTopLevel(this) is not Window owner) return;
-        var window = new DecompVersionsWindow(Path.Combine(vm.ProjectPath, "decomp"));
+        var decomp = Path.Combine(vm.ProjectPath, "decomp");
+        if (WslgSession.IsActive)
+        {
+            SecondaryWindows.OpenVersions(decomp, owner, vm);
+            return;
+        }
+        if (vm.Terminal.IsBusy) return;
+        var window = new DecompVersionsWindow(decomp);
         await window.ShowDialog(owner);
         if (window.WorktreeChanged)
         {

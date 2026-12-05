@@ -14,6 +14,8 @@ public partial class DecompVersionsWindow : Window
     private VersionResult? _state;
     private bool _busy, _updatingSelection;
     private int _listGeneration, _patchGeneration;
+    internal event Action? TreeUpdated;
+    private readonly string? _projectPath;
     public bool WorktreeChanged { get; private set; }
 
     public DecompVersionsWindow() { InitializeComponent(); }
@@ -21,6 +23,7 @@ public partial class DecompVersionsWindow : Window
     public DecompVersionsWindow(string decompPath) : this()
     {
         _service = new(decompPath);
+        _projectPath = Path.GetDirectoryName(Path.GetFullPath(decompPath));
         DataContext = _l;
         AttachMotion();
         Branches.SelectionChanged += (_, _) => UpdateButtons();
@@ -118,6 +121,9 @@ public partial class DecompVersionsWindow : Window
 
     private async Task Change(string action, object? args = null, bool changesTree = false)
     {
+        using var operation = WslgSession.IsActive ? ProjectOperation.TryBegin(_projectPath!) : null;
+        if (WslgSession.IsActive && (operation == null || TerminalLogService.Instance.IsBusy))
+            throw new InvalidOperationException(_l["VerProjectBusy"]);
         var key = action == "init" ? "VerInitializing" : action == "commit" ? "VerSaving" : "VerLoading";
         var elapsed = System.Diagnostics.Stopwatch.StartNew();
         void Tick() => Notice.Text = $"{_l[key]}  ({(int)elapsed.Elapsed.TotalMinutes}:{elapsed.Elapsed.Seconds:00})";
@@ -128,6 +134,7 @@ public partial class DecompVersionsWindow : Window
         finally { timer.Stop(); }
         Notice.Text = _l["VerLoading"];
         WorktreeChanged |= changesTree;
+        if (changesTree) TreeUpdated?.Invoke();
         await Load(selectHead: true);
     }
 

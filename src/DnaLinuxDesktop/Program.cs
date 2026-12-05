@@ -1,4 +1,5 @@
 using Avalonia;
+using DnaLinuxDesktop.Services;
 
 namespace DnaLinuxDesktop;
 
@@ -9,8 +10,16 @@ internal sealed class Program
         .StartWithClassicDesktopLifetime(args);
 
     public static AppBuilder BuildAvaloniaApp()
-        => AppBuilder.Configure<App>()
+    {
+        var builder = AppBuilder.Configure<App>()
             .UsePlatformDetect()
             .WithInterFont()
             .LogToTrace();
+        if (WslgSession.IsActive &&
+            string.Equals(Environment.GetEnvironmentVariable("DNA_WSLG_RENDERER"), "software", StringComparison.OrdinalIgnoreCase))
+        {
+            builder.With(new X11PlatformOptions { RenderingMode = new[] { X11RenderingMode.Software } });
+        }
+        return builder;
+    }
 }

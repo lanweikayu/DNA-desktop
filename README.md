@@ -90,6 +90,12 @@ sudo dpkg -i ./DNA-desktop-linux-install.deb && sudo apt-get install -f -y
 DNA
 ```
 
+### WSLg 窗口恢复
+
+版本管理最小化后，在同一工程再次点击「版本管理」即可恢复原窗口。文本编辑器最小化后，重新打开同一文件或同一压缩包条目即可继续编辑，未保存的内容会保留。
+
+WSLg 主窗口重新获得焦点时会重绘整个窗口。如果在当前机器的图形驱动下仍遇到画面停滞，可以用 `DNA_WSLG_RENDERER=software DNA` 对照测试软件渲染。此设置仅对本次启动生效。
+
 ### 从源码构建与打包
 依赖环境（Ubuntu / Debian x86_64）：
 ```bash

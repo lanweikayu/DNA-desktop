@@ -5,12 +5,14 @@ using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Media;
 using DnaLinuxDesktop.ViewModels;
+using DnaLinuxDesktop.Services;
 
 namespace DnaLinuxDesktop.Views;
 
 public partial class TextEditorWindow : Window
 {
     private TextEditorViewModel? _vm;
+    private bool _discardOnClose;
 
     public TextEditorWindow()
     {
@@ -18,6 +20,17 @@ public partial class TextEditorWindow : Window
         DataContextChanged += OnDataContextChanged;
         PropertyChanged += OnWinPropertyChanged;
         KeyDown += OnEditorWindowKeyDown;
+        Closing += (_, e) =>
+        {
+            if (WslgSession.IsActive && !_discardOnClose && _vm is { IsDirty: true, CanSave: true } &&
+                e.CloseReason != WindowCloseReason.OSShutdown)
+            {
+                e.Cancel = true;
+                _vm.IsUnsavedConfirmOpen = true;
+                if (WindowState == WindowState.Minimized) WindowState = WindowState.Normal;
+                Activate();
+            }
+        };
         EditorTextBox.AddHandler(KeyDownEvent, OnHistoryKeyDown, RoutingStrategies.Tunnel);
         EditorTextBox.PropertyChanged += OnEditorTextBoxPropertyChanged;
     }
@@ -228,6 +241,7 @@ public partial class TextEditorWindow : Window
 
     private void OnDiscardAndCloseClick(object? sender, RoutedEventArgs e)
     {
+        _discardOnClose = true;
         if (_vm != null) _vm.IsUnsavedConfirmOpen = false;
         Close();
     }

@@ -394,10 +394,13 @@ public partial class FileManagerViewModel : ObservableObject
         OpenFileAsArchiveRequested?.Invoke(target.FullPath);
     }
 
-    public void NotifyExternalModification()
+    internal string ActiveProjectPath => _activeProjectPath;
+
+    public void NotifyExternalModification(string? project = null)
     {
         Dispatcher.UIThread.Post(() =>
         {
+            if (project != null && project != _activeProjectPath) return;
             Refresh();
             FileSystemChanged?.Invoke();
         });

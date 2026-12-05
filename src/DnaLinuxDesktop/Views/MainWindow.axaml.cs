@@ -2,6 +2,8 @@ using Avalonia;
 using Avalonia.Animation;
 using Avalonia.Animation.Easings;
 using Avalonia.Controls;
+using Avalonia.Controls.ApplicationLifetimes;
+using DnaLinuxDesktop.Services;
 using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Media;
@@ -23,7 +25,20 @@ public partial class MainWindow : Window
         PropertyChanged += OnWindowPropertyChanged;
         Opened += OnWindowOpened;
         Closing += OnWindowClosing;
+        if (WslgSession.IsActive)
+            Activated += OnWslgActivated;
         UpdateWindowChromeState();
+    }
+
+    private void OnWslgActivated(object? sender, EventArgs e)
+    {
+        // The host may present an already mapped XWayland window again. Dirty
+        // the opaque root border after activation so the compositor gets a fresh frame.
+        Dispatcher.UIThread.Post(() =>
+        {
+            if (IsActive && IsVisible && !_isClosingAnimated && WindowState != WindowState.Minimized)
+                WindowFrameBorder.InvalidateVisual();
+        }, DispatcherPriority.Render);
     }
 
     private bool HasTransparentCompositor() =>
@@ -140,6 +155,10 @@ public partial class MainWindow : Window
 
         e.Cancel = true;
         if (_isClosingAnimated)
+            return;
+
+        if (WslgSession.IsActive && Application.Current?.ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop &&
+            !SecondaryWindows.TryCloseForExit(desktop.Windows))
             return;
 
         _isClosingAnimated = true;

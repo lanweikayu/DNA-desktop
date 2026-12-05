@@ -49,9 +49,10 @@ public partial class ArchivePreviewWindow : Window
         await Task.Delay(35);
         await Dispatcher.UIThread.InvokeAsync(() =>
         {
-            var editorVm = new TextEditorViewModel(doc, entryFullPath, onSaved: () => _vm?.ReloadArchive());
-            var editorWin = new TextEditorWindow { DataContext = editorVm };
-            FileManagerView.ShowCenteredDetached(editorWin, this);
+            if (!IsVisible) return;
+            var entry = ArchivePreviewService.NormalizeArchivePath(entryFullPath);
+            SecondaryWindows.OpenEditor(this, doc.ArchivePath, entry,
+                () => new TextEditorViewModel(doc, entry, onSaved: () => _vm?.ReloadArchive()));
         });
     }
 

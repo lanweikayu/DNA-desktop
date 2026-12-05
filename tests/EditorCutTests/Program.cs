@@ -25,6 +25,8 @@ Dispatcher.UIThread.Post(async () =>
         try { HistoryTests.Run(); }
         catch (Exception ex) { Console.Error.WriteLine($"FAIL history: {ex}"); errors++; }
     }
+    try { await SecondaryWindowTests.Run(); Console.WriteLine("PASS secondary window ownership, restoration and unsaved drafts"); }
+    catch (Exception ex) { Console.Error.WriteLine($"FAIL secondary windows: {ex}"); errors++; }
     try { await CaptionTests.Run(); await VersionWindowTests.Run(); }
     catch (Exception ex) { Console.Error.WriteLine($"FAIL version window: {ex}"); errors++; }
     completed = true;
